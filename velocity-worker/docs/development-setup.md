@@ -14,45 +14,46 @@ Verified available in the development environment: CMake 4.3.3, AppleClang 17, P
 From the project directory:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build -j4
+cmake -S . -B "$HOME/Library/Caches/velocity-worker-build" -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$HOME/Library/Caches/velocity-worker-build" -j
 ```
 
-Artifacts:
+Artifacts land in the local cache tree:
 
-- `build/velocity-worker` — CLI
-- `build/libvelocity_core.a` — static library for embedding/tests
-- `build/test_core`, `build/test_inspect`, `build/test_validate`, `build/test_transform` — test executables
+- `velocity-worker` CLI
+- `libvelocity_core.a` static library for embedding/tests
+- `test_core`, `test_inspect`, `test_validate`, `test_transform` test executables
 
-Workspace note: configuring CMake on the network share used for this repository can be slow; subsequent incremental builds are faster.
+Compile on the Mac disk. A CMake tree on the network share is slower and can fail with `Resource busy`.
 
 ## Test
 
 ```sh
-cd build
+cd "$HOME/Library/Caches/velocity-worker-build"
 ctest --output-on-failure
 ```
 
 Or run tests directly:
 
 ```sh
-./build/test_core
-./build/test_inspect
-./build/test_validate
-./build/test_transform
+"$HOME/Library/Caches/velocity-worker-build/test_core"
+"$HOME/Library/Caches/velocity-worker-build/test_inspect"
+"$HOME/Library/Caches/velocity-worker-build/test_validate"
+"$HOME/Library/Caches/velocity-worker-build/test_transform"
 ```
 
 ## CLI quick start
 
 ```sh
-./build/velocity-worker version
-./build/velocity-worker capabilities
-./build/velocity-worker capabilities --platform ps5
-./build/velocity-worker probe --platform sim
-./build/velocity-worker probe --platform ps5
-./build/velocity-worker validate examples/job-sim.json
-./build/velocity-worker run examples/job-sim.json
-./build/velocity-worker worker
+WORKER="$HOME/Library/Caches/velocity-worker-build/velocity-worker"
+"$WORKER" version
+"$WORKER" capabilities
+"$WORKER" capabilities --platform ps5
+"$WORKER" probe --platform sim
+"$WORKER" probe --platform ps5
+"$WORKER" validate examples/job-sim.json
+"$WORKER" run examples/job-sim.json
+"$WORKER" worker
 ```
 
 `validate` runs adapter preflight only. `run` executes the job and prints the full result JSON with final state, error object, artifacts, checksums, progress, and diagnostics. `worker` stays resident and accepts the same job JSON over HTTP.

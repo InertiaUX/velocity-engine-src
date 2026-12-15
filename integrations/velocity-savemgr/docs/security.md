@@ -35,7 +35,7 @@ The manager is a local process. It does not keep a cloud vault.
 
 - Local and USB ZIPs can prune with `keep_last`.
 - FTP uses user-supplied host, port, credentials, and remote path. TLS FTP is not in this slice.
-- Google Drive uses the computer browser. Console-side Drive HTTPS stays closed until a console TLS client exists.
+- Google Drive uses the computer browser. Console-side Drive HTTPS stays closed.
 
 ## API help
 
@@ -44,7 +44,7 @@ The manager is a local process. It does not keep a cloud vault.
 - If the broker is unreachable, local mode keeps working.
 - Loopback HTTP is allowed for the local broker fixture.
 - Any other broker URL must be HTTPS. The host manager verifies the certificate.
-- A remote broker enroll token stays on the manager with mode `0600`. API help status never returns that token. The VPS enroll token admits workers. The submit token stays with operator tools that queue jobs and download results.
+- API help status never returns a device token. Console workers enroll with no shared secret. The submit token stays with operator tools that queue save jobs and download results. Desktop pairing does not use that token.
 - Artifact download and upload check SHA-256.
 - API help runs off the dashboard loop so local save jobs stay first.
-- The console payload does not yet include a TLS client. Console HTTPS to a VPS stays closed until that exists.
+- The console payload uses BearSSL for HTTPS. A compiled client is not a recorded console HTTPS run. Each console enrolls itself on startup with no shared secret, stores its own device token, and does not log that token.

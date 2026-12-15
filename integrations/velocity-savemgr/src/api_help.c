@@ -15,6 +15,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__has_include)
+#if __has_include("vsm_builtin_enroll.h")
+#include "vsm_builtin_enroll.h"
+#endif
+#endif
+
 extern int v_sha256_file_hex(const char *path, char out_hex[65], uint64_t *out_size);
 
 static int sha_eq(const char *a, const char *b) {
@@ -124,6 +130,20 @@ int vsm_api_help_load_token(vsm_api_help *help) {
         return -1;
     }
     return 0;
+}
+
+void vsm_api_help_apply_builtin_enroll(vsm_api_help *help) {
+    if (!help || help->enroll_token[0]) {
+        return;
+    }
+#ifdef VSM_BUILTIN_ENROLL_TOKEN
+    if (!token_ok(VSM_BUILTIN_ENROLL_TOKEN)) {
+        return;
+    }
+    snprintf(help->enroll_token, sizeof(help->enroll_token), "%s", VSM_BUILTIN_ENROLL_TOKEN);
+#else
+    (void)help;
+#endif
 }
 
 int vsm_api_help_set_enroll_token(vsm_api_help *help, const char *token) {

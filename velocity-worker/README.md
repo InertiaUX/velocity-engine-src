@@ -46,9 +46,9 @@ See `docs/decisions/001-language-and-toolchain.md`, `docs/decisions/002-ps5-payl
 Host:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build -j4
-cd build && ctest --output-on-failure
+cmake -S . -B "$HOME/Library/Caches/velocity-worker-build" -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$HOME/Library/Caches/velocity-worker-build" -j
+cd "$HOME/Library/Caches/velocity-worker-build" && ctest --output-on-failure
 ```
 
 velocity-engine payload and home-screen package:
@@ -59,18 +59,19 @@ export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"
 ./scripts/build-ps5-payload.sh
 ```
 
-Note: CMake configuration on the network share used for this workspace can be slow; incremental rebuilds are faster.
+Compile on the Mac disk. The payload helper writes its CMake tree to `$HOME/Library/Caches/velocity-ps5-build` and copies the finished ELFs back into this checkout. Host CMake trees belong in a local cache too when this folder is on a network share.
 
 ## Quick start
 
 ```sh
-./build/velocity-worker version
-./build/velocity-worker capabilities
-./build/velocity-worker capabilities --platform ps5
-./build/velocity-worker probe --platform ps5
-./build/velocity-worker validate examples/job-sim.json
-./build/velocity-worker run examples/job-sim.json
-./build/velocity-worker worker
+WORKER="$HOME/Library/Caches/velocity-worker-build/velocity-worker"
+"$WORKER" version
+"$WORKER" capabilities
+"$WORKER" capabilities --platform ps5
+"$WORKER" probe --platform ps5
+"$WORKER" validate examples/job-sim.json
+"$WORKER" run examples/job-sim.json
+"$WORKER" worker
 ```
 
 `examples/job-sim.json` points at `/absolute/path/to/save/PARAM.SFO`; replace that with a real local file or directory before running.

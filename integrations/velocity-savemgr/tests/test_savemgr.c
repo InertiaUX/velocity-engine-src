@@ -1,4 +1,5 @@
 #include "velocity_savemgr/adapter.h"
+#include "velocity_savemgr/api_help.h"
 #include "velocity_savemgr/app.h"
 #include "velocity_savemgr/discovery.h"
 #include "velocity_savemgr/error.h"
@@ -40,6 +41,40 @@ static void request_init(vsm_request *req, const char *method, const char *path)
 
 static int body_has(const vsm_response *res, const char *needle) {
     return strstr(res->body, needle) != NULL;
+}
+
+static int bytes_has(const char *buf, size_t n, const char *needle) {
+    size_t i;
+    size_t len;
+    if (!buf || !needle) {
+        return 0;
+    }
+    len = strlen(needle);
+    if (len == 0 || n < len) {
+        return 0;
+    }
+    for (i = 0; i + len <= n; i++) {
+        if (memcmp(buf + i, needle, len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int file_has(const vsm_response *res, const char *needle) {
+    FILE *f;
+    char buf[4096];
+    size_t n;
+    if (!res || !res->file_path[0] || !needle) {
+        return 0;
+    }
+    f = fopen(res->file_path, "rb");
+    if (!f) {
+        return 0;
+    }
+    n = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    return bytes_has(buf, n, needle);
 }
 
 typedef struct {
@@ -372,11 +407,71 @@ int main(void) {
     CHECK(body_has(&res, "inspect"), "job list includes inspect");
     CHECK(body_has(&res, "sav-ps5-alpha-1"), "job list keeps save id");
 
+    request_init(&req, "POST", "/v1/saves/sav-ps5-alpha-1/decrypt");
+    snprintf(req.body, sizeof(req.body), "{}");
+    req.body_len = strlen(req.body);
+    vsm_app_handle(&app, &req, &res);
+    CHECK(res.status == 200, "host decrypt copies the open fixture tree");
+
+    request_init(&req, "POST", "/v1/jobs");
+    snprintf(req.body, sizeof(req.body),
+             "{\"operation\":\"reregion\",\"save_id\":\"sav-ps5-alpha-1\",\"title_id\":\"PPSA99999\"}");
+    req.body_len = strlen(req.body);
+    vsm_app_handle(&app, &req, &res);
+    CHECK(res.status == 200, "host reregion job accepted");
+    CHECK(body_has(&res, "\"state\": \"completed\"") || body_has(&res, "\"state\":\"completed\""),
+          "host reregion completed");
+    CHECK(body_has(&res, "/staged/sav-ps5-alpha-1/save"), "reregion used the staged tree");
+    request_init(&req, "GET", "/v1/saves/sav-ps5-alpha-1/files/PARAM.SFO");
+    vsm_app_handle(&app, &req, &res);
+    CHECK(res.status == 200, "staged PARAM.SFO is readable after reregion");
+    CHECK(file_has(&res, "PPSA99999"), "staged TITLE_ID updated after reregion");
+    {
+        FILE *orig = fopen(VELOCITY_SAVEMGR_DEFAULT_FIXTURES "/saves/sav-ps5-alpha-1/PARAM.SFO", "rb");
+        char buf[256];
+        size_t n = orig ? fread(buf, 1, sizeof(buf) - 1, orig) : 0;
+        if (orig) {
+            fclose(orig);
+        }
+        CHECK(orig != NULL, "fixture PARAM.SFO still exists");
+        CHECK(bytes_has(buf, n, "PPSA00001"), "catalog fixture TITLE_ID stayed PPSA00001");
+        CHECK(!bytes_has(buf, n, "PPSA99999"), "catalog fixture was not reregioned");
+    }
+
+    request_init(&req, "POST", "/v1/jobs");
+    snprintf(req.body, sizeof(req.body),
+             "{\"operation\":\"encrypt\",\"save_id\":\"sav-ps5-alpha-1\"}");
+    req.body_len = strlen(req.body);
+    vsm_app_handle(&app, &req, &res);
+    CHECK(res.status == 501, "host encrypt stays gated after staged reregion");
+    CHECK(body_has(&res, "NOT_IMPLEMENTED"), "host encrypt job reports not implemented");
+
+    request_init(&req, "POST", "/v1/jobs");
+    snprintf(req.body, sizeof(req.body),
+             "{\"operation\":\"resign\",\"save_id\":\"sav-ps5-alpha-1\",\"account_id\":\"aaaaaaaaaaaaaaaa\"}");
+    req.body_len = strlen(req.body);
+    vsm_app_handle(&app, &req, &res);
+    CHECK(res.status == 200, "host resign job accepted");
+    CHECK(body_has(&res, "\"state\": \"completed\"") || body_has(&res, "\"state\":\"completed\""),
+          "host resign completed");
+    CHECK(body_has(&res, "/staged/sav-ps5-alpha-1/save"), "resign used the staged tree");
+    request_init(&req, "GET", "/v1/saves/sav-ps5-alpha-1/files/PARAM.SFO");
+    vsm_app_handle(&app, &req, &res);
+    CHECK(res.status == 200, "staged PARAM.SFO is readable after resign");
+    CHECK(file_has(&res, "aaaaaaaaaaaaaaaa"), "staged ACCOUNT_ID updated after resign");
+    CHECK(file_has(&res, "PPSA99999"), "resign kept the staged TITLE_ID");
+
     request_init(&req, "GET", "/v1/manager");
     vsm_app_handle(&app, &req, &res);
     CHECK(res.status == 200, "manager state");
     CHECK(body_has(&res, "\"api_help_enabled\":false"), "api help off by default");
     CHECK(body_has(&res, "\"enroll_token_set\":false"), "enroll token starts unset");
+    {
+        vsm_api_help bare;
+        vsm_api_help_init(&bare, "/tmp/velocity-savemgr");
+        vsm_api_help_apply_builtin_enroll(&bare);
+        CHECK(bare.enroll_token[0] == '\0', "host build has no built-in enroll token");
+    }
 
     request_init(&req, "POST", "/v1/api-help");
     snprintf(req.body, sizeof(req.body),

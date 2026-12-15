@@ -13,7 +13,7 @@ This tree is a clean-room rewrite. See `docs/decisions/0003-velocity-savemgr-pro
 | Host HTTP server and LAN-open dashboard | Implemented |
 | UDP presence beacon on port 8798 | Implemented. No save data in the beacon. |
 | Fixture users, saves, and USB listing | Implemented |
-| Jobs screen and worker jobs | Implemented on host for inspect, validate, tree decrypt, resign, reregion |
+| Jobs screen and worker jobs | Implemented on host for inspect, validate, tree decrypt, resign, reregion. Encrypt, resign, and reregion use the staged tree. Resign and reregion write that tree back. |
 | Save upload, drop zone, and identity detect | Implemented. Headers, PPSA/title ID, and ACCOUNT_ID are read from the uploaded or listed save. |
 | Username to account ID | Local catalog lookup. No remote PSN dependency. |
 | Host encrypt and encrypted-image decrypt | Unavailable. Console-only. |
@@ -27,9 +27,9 @@ This tree is a clean-room rewrite. See `docs/decisions/0003-velocity-savemgr-pro
 
 ```sh
 cd integrations/velocity-savemgr
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build -j4
-cd build && ctest --output-on-failure
+cmake -S . -B "$HOME/Library/Caches/velocity-savemgr-build" -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$HOME/Library/Caches/velocity-savemgr-build" -j
+cd "$HOME/Library/Caches/velocity-savemgr-build" && ctest --output-on-failure
 ```
 
 The default build needs a C11 compiler, CMake, and Python 3 for the dashboard embed. It does not need a PS5 SDK or a console.

@@ -18,6 +18,7 @@ typedef struct {
 
 void vsm_api_help_init(vsm_api_help *help, const char *work_root);
 int vsm_api_help_load_token(vsm_api_help *help);
+void vsm_api_help_apply_builtin_enroll(vsm_api_help *help);
 int vsm_api_help_set_enroll_token(vsm_api_help *help, const char *token);
 int vsm_api_help_enroll(vsm_api_help *help, const char *broker_url);
 int vsm_api_help_set_enabled(vsm_api_help *help, int enabled);

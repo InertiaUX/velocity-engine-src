@@ -4,6 +4,8 @@
 #include "velocity/json.h"
 #include "velocity/artifact.h"
 #include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,10 +13,8 @@
 #include <unistd.h>
 
 #ifdef VELOCITY_PLATFORM_PS5_BUILD
-#include <errno.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
-#include <dirent.h>
 #include <ps5/kernel.h>
 #endif
 
@@ -117,6 +117,25 @@ int v_ps5_sidecar_name(const char *name) {
            strcmp(name, "PS5PARAM_SIZE") == 0 || strcmp(name, "chives.json") == 0;
 }
 
+int v_ps5_param_region_starts_blank(const char *image_path) {
+    uint8_t head[32];
+    FILE *f;
+    size_t i;
+    if (!image_path) return 0;
+    f = fopen(image_path, "rb");
+    if (!f) return 0;
+    if (fseek(f, (long)V_PS5_PARAM_OFFSET, SEEK_SET) != 0 ||
+        fread(head, 1, sizeof(head), f) != sizeof(head)) {
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    for (i = 0; i < sizeof(head); i++) {
+        if (head[i] != 0) return 0;
+    }
+    return 1;
+}
+
 int v_ps5_read_sealed_key(const char *image_path, uint8_t sealed[V_PS5_SEALED_KEY_BYTES]) {
     FILE *f;
     size_t n;
@@ -140,47 +159,44 @@ static void geometry_defaults(v_ps5_geometry *out) {
 }
 
 int v_ps5_geometry_from_image(const char *image_path, v_ps5_geometry *out) {
-    uint8_t hdr[0x50];
+    uint8_t hdr[0x370];
     FILE *f;
     struct stat st;
     uint64_t version;
+    uint64_t magic;
     uint32_t blocksz;
     uint64_t ndblock;
+    size_t got;
     if (!image_path || !out) return -1;
-    if (stat(image_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < (off_t)sizeof(hdr)) {
+    if (stat(image_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < (off_t)0x40) {
         return -1;
     }
     f = fopen(image_path, "rb");
     if (!f) return -1;
-    if (fread(hdr, 1, sizeof(hdr), f) != sizeof(hdr)) {
-        fclose(f);
-        return -1;
-    }
+    got = fread(hdr, 1, sizeof(hdr), f);
     fclose(f);
-    geometry_defaults(out);
+    if (got < 0x40) return -1;
     version = rd64(hdr);
+    magic = rd64(hdr + 8);
+    if (magic != UINT64_C(20130315)) return -1;
+    if (version != 1 && version != 2) return -1;
     blocksz = rd32(hdr + 0x20);
     ndblock = rd64(hdr + 0x38);
-    out->original_image_size_bytes = (uint64_t)st.st_size;
-    if (version == 1 || version == 2) out->pfs_version = (int64_t)version;
+    if (blocksz < 4096 || (blocksz & (blocksz - 1)) != 0) return -1;
+    if (ndblock == 0 || ndblock >= 0x1000000ull) return -1;
+    geometry_defaults(out);
+    out->pfs_version = (int64_t)version;
     out->mode_raw = rd16(hdr + 0x1C);
     out->backup_header_count = rd32(hdr + 0x24);
-    if (blocksz >= 4096 && (blocksz & (blocksz - 1)) == 0) {
-        out->block_size_bytes = blocksz;
-        if (out->original_image_size_bytes % blocksz == 0) {
-            out->block_count = out->original_image_size_bytes / blocksz;
-        } else if (ndblock > 0 && ndblock < 0x1000000ull) {
-            out->block_count = ndblock;
-        }
+    out->block_size_bytes = blocksz;
+    /* Logical PFS block count lives at 0x38. Physical file size can differ. */
+    out->block_count = ndblock;
+    out->original_image_size_bytes = (uint64_t)st.st_size;
+    if (got >= 0x36c) {
+        out->fs_ext = rd32(hdr + 0x368);
+        out->has_fs_ext = 1;
     }
-    if (out->block_size_bytes == 0) {
-        out->block_size_bytes = 65536;
-        if (out->original_image_size_bytes % 65536ull == 0) {
-            out->block_count = out->original_image_size_bytes / 65536ull;
-        }
-    }
-    if (out->pfs_version == 0) out->pfs_version = 2;
-    return out->block_count > 0 ? 0 : -1;
+    return 0;
 }
 
 static uint64_t sfo_u32_or_utf8_number(const v_sfo_document *doc, const char *key) {
@@ -188,20 +204,42 @@ static uint64_t sfo_u32_or_utf8_number(const v_sfo_document *doc, const char *ke
     char *end = NULL;
     unsigned long value;
     if (!entry || !entry->value[0]) return 0;
-    value = strtoul(entry->value, &end, 0);
-    if (!end || end == entry->value) return 0;
+    value = strtoul(entry->value, &end, 10);
+    if (!end || end == entry->value || *end != '\0') return 0;
     return (uint64_t)value;
 }
 
-int v_ps5_geometry_from_sfo(const uint8_t *sfo, size_t sfo_len, uint64_t image_size, v_ps5_geometry *out) {
+static void copy_sfo_text(const v_sfo_document *doc, const char *key, char *out, size_t out_sz) {
+    const v_sfo_entry *entry = v_sfo_get(doc, key);
+    if (!out || out_sz == 0) return;
+    out[0] = '\0';
+    if (!entry || !entry->value[0]) return;
+    if (strchr(entry->value, '/') || strstr(entry->value, "..") != NULL) return;
+    snprintf(out, out_sz, "%s", entry->value);
+}
+
+int v_ps5_geometry_fill_sfo_meta(const uint8_t *sfo, size_t sfo_len, v_ps5_geometry *out) {
     v_sfo_document doc;
+    if (!sfo || !out || v_sfo_parse(sfo, sfo_len, &doc) != 0) return -1;
+    copy_sfo_text(&doc, "TITLE_ID", out->title_id, sizeof(out->title_id));
+    copy_sfo_text(&doc, "SAVEDATA_DIRECTORY", out->save_directory, sizeof(out->save_directory));
+    copy_sfo_text(&doc, "FORMAT", out->save_format, sizeof(out->save_format));
+    if (!out->save_format[0]) snprintf(out->save_format, sizeof(out->save_format), "ppr");
+    out->savedata_blocks = sfo_u32_or_utf8_number(&doc, "SAVEDATA_BLOCKS");
+    out->system_blocks = sfo_u32_or_utf8_number(&doc, "SYSTEM_BLOCKS");
+    out->has_sfo_blocks = (out->savedata_blocks || out->system_blocks) ? 1 : 0;
+    return 0;
+}
+
+int v_ps5_geometry_from_sfo(const uint8_t *sfo, size_t sfo_len, uint64_t image_size, v_ps5_geometry *out) {
     uint64_t saved_blocks;
     uint64_t system_blocks;
-    if (!sfo || !out || v_sfo_parse(sfo, sfo_len, &doc) != 0) return -1;
-    saved_blocks = sfo_u32_or_utf8_number(&doc, "SAVEDATA_BLOCKS");
-    system_blocks = sfo_u32_or_utf8_number(&doc, "SYSTEM_BLOCKS");
-    if (!saved_blocks && !system_blocks) return -1;
+    if (!sfo || !out) return -1;
     geometry_defaults(out);
+    if (v_ps5_geometry_fill_sfo_meta(sfo, sfo_len, out) != 0) return -1;
+    saved_blocks = out->savedata_blocks;
+    system_blocks = out->system_blocks;
+    if (!saved_blocks && !system_blocks) return -1;
     out->pfs_version = 2;
     out->block_size_bytes = 65536;
     out->mode_raw = 13;
@@ -216,27 +254,211 @@ int v_ps5_geometry_from_sfo(const uint8_t *sfo, size_t sfo_len, uint64_t image_s
     return out->block_count > 0 ? 0 : -1;
 }
 
+static int path_segment_safe(const char *name) {
+    if (!name || !name[0] || name[0] == '/' || strchr(name, '\\') || strchr(name, ':')) return 0;
+    {
+        const char *p = name;
+        while (*p) {
+            const char *end = strchr(p, '/');
+            size_t n = end ? (size_t)(end - p) : strlen(p);
+            if (!n || (n == 1 && p[0] == '.') || (n == 2 && p[0] == '.' && p[1] == '.')) return 0;
+            if (!end) break;
+            p = end + 1;
+        }
+    }
+    return 1;
+}
+
+static int ownership_skip_name(const char *name) {
+    if (!name) return 1;
+    if (v_ps5_sidecar_name(name)) return 1;
+    if (strcmp(name, "PARAM.SFO") == 0) return 1;
+    return 0;
+}
+
+static int collect_ownership_rec(const char *base, const char *relative, v_ps5_geometry *out) {
+    char directory[V_PATH_MAX];
+    DIR *d;
+    struct dirent *ent;
+    int result = 0;
+    if (relative[0]) {
+        if (snprintf(directory, sizeof(directory), "%s/%s", base, relative) >= (int)sizeof(directory)) {
+            return -1;
+        }
+    } else {
+        snprintf(directory, sizeof(directory), "%s", base);
+    }
+    d = opendir(directory);
+    if (!d) return -1;
+    while ((ent = readdir(d)) != NULL) {
+        char child[V_PATH_MAX];
+        char full[V_PATH_MAX];
+        struct stat st;
+        v_ps5_ownership *entry;
+        if (ent->d_name[0] == '.' &&
+            (!ent->d_name[1] || (ent->d_name[1] == '.' && !ent->d_name[2]))) {
+            continue;
+        }
+        if (!relative[0] && ownership_skip_name(ent->d_name)) continue;
+        if (relative[0]) {
+            if (snprintf(child, sizeof(child), "%s/%s", relative, ent->d_name) >= (int)sizeof(child)) {
+                result = -1;
+                break;
+            }
+        } else {
+            snprintf(child, sizeof(child), "%s", ent->d_name);
+        }
+        if (!path_segment_safe(child) ||
+            snprintf(full, sizeof(full), "%s/%s", directory, ent->d_name) >= (int)sizeof(full)) {
+            result = -1;
+            break;
+        }
+        if (lstat(full, &st) != 0 || out->ownership_count >= V_PS5_MAX_OWNERSHIP) {
+            result = -1;
+            break;
+        }
+        if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) continue;
+        entry = &out->ownership[out->ownership_count++];
+        snprintf(entry->path, sizeof(entry->path), "%s", child);
+        entry->uid = (uint32_t)st.st_uid;
+        entry->gid = (uint32_t)st.st_gid;
+        entry->mode = (uint16_t)(st.st_mode & 07777);
+        if (S_ISDIR(st.st_mode) && collect_ownership_rec(base, child, out) != 0) {
+            result = -1;
+            break;
+        }
+    }
+    closedir(d);
+    return result;
+}
+
+int v_ps5_geometry_collect_ownership(const char *tree, v_ps5_geometry *out) {
+    uint32_t i;
+    uint16_t mode = 511;
+    uint32_t uid = 0;
+    uint32_t gid = 0;
+    if (!tree || !out) return -1;
+    out->ownership_count = 0;
+    if (collect_ownership_rec(tree, "", out) != 0) return -1;
+    for (i = 0; i < out->ownership_count; i++) {
+        if (strcmp(out->ownership[i].path, "chives.dat") == 0 ||
+            strcmp(out->ownership[i].path, "sce_sys") == 0) {
+            uid = out->ownership[i].uid;
+            gid = out->ownership[i].gid;
+            mode = out->ownership[i].mode;
+            break;
+        }
+    }
+    if (out->ownership_count >= V_PS5_MAX_OWNERSHIP) return -1;
+    memmove(&out->ownership[1], &out->ownership[0],
+            (size_t)out->ownership_count * sizeof(out->ownership[0]));
+    snprintf(out->ownership[0].path, sizeof(out->ownership[0].path), "chives.json");
+    out->ownership[0].uid = uid;
+    out->ownership[0].gid = gid;
+    out->ownership[0].mode = mode;
+    out->ownership_count++;
+    return 0;
+}
+
+static const char *geometry_encrypted_name(const v_ps5_geometry *geometry) {
+    if (geometry->encrypted_name[0]) return geometry->encrypted_name;
+    if (geometry->original_image_name[0]) return geometry->original_image_name;
+    return "";
+}
+
 int v_ps5_geometry_write(const char *path, const v_ps5_geometry *geometry) {
     FILE *f;
+    const char *enc_name;
+    uint32_t i;
     if (!path || !geometry) return -1;
+    enc_name = geometry_encrypted_name(geometry);
     f = fopen(path, "wb");
     if (!f) return -1;
     fprintf(f, "{\n");
     fprintf(f, "  \"schema_version\": %d,\n", geometry->schema_version ? geometry->schema_version : 1);
     fprintf(f, "  \"platform\": \"%s\",\n", geometry->platform[0] ? geometry->platform : "PS5");
-    fprintf(f, "  \"pfs_version\": %lld,\n", (long long)geometry->pfs_version);
-    fprintf(f, "  \"block_size_bytes\": %u,\n", geometry->block_size_bytes);
-    fprintf(f, "  \"block_count\": %llu,\n", (unsigned long long)geometry->block_count);
-    fprintf(f, "  \"mode_raw\": %u,\n", (unsigned)geometry->mode_raw);
-    fprintf(f, "  \"backup_header_count\": %u,\n", geometry->backup_header_count);
-    fprintf(f, "  \"fs_ext\": %u,\n", geometry->fs_ext);
-    fprintf(f, "  \"original_image_size_bytes\": %llu",
+    fprintf(f, "  \"title_id\": \"%s\",\n", geometry->title_id);
+    fprintf(f, "  \"save_directory\": \"%s\",\n", geometry->save_directory);
+    fprintf(f, "  \"save_format\": \"%s\",\n",
+            geometry->save_format[0] ? geometry->save_format : "ppr");
+    fprintf(f, "  \"encrypted_name\": \"%s\",\n", enc_name);
+    fprintf(f, "  \"original_image_size_bytes\": %llu,\n",
             (unsigned long long)geometry->original_image_size_bytes);
-    if (geometry->original_image_name[0]) {
-        fprintf(f, ",\n  \"original_image_name\": \"%s\"", geometry->original_image_name);
+    fprintf(f, "  \"pfs\": {\n");
+    fprintf(f, "    \"version\": %lld,\n", (long long)geometry->pfs_version);
+    fprintf(f, "    \"block_size_bytes\": %u,\n", geometry->block_size_bytes);
+    fprintf(f, "    \"block_count\": %llu,\n", (unsigned long long)geometry->block_count);
+    fprintf(f, "    \"mode_raw\": %u,\n", (unsigned)geometry->mode_raw);
+    fprintf(f, "    \"backup_header_count\": %u, \"fs_ext\": %u\n",
+            geometry->backup_header_count, geometry->fs_ext);
+    fprintf(f, "  },\n");
+    fprintf(f, "  \"sfo\": {\"savedata_blocks\": %llu, \"system_blocks\": %llu}",
+            (unsigned long long)geometry->savedata_blocks,
+            (unsigned long long)geometry->system_blocks);
+    if (geometry->ownership_count) {
+        fprintf(f, ",\n  \"ownership\": [\n");
+        for (i = 0; i < geometry->ownership_count; i++) {
+            fprintf(f, "    {\"path\":\"%s\",\"uid\":%u,\"gid\":%u,\"mode\":%u}%s\n",
+                    geometry->ownership[i].path,
+                    geometry->ownership[i].uid,
+                    geometry->ownership[i].gid,
+                    (unsigned)geometry->ownership[i].mode,
+                    i + 1 == geometry->ownership_count ? "" : ",");
+        }
+        fprintf(f, "  ]\n}\n");
+    } else {
+        fprintf(f, "\n}\n");
     }
-    fprintf(f, "\n}\n");
     return fclose(f) == 0 ? 0 : -1;
+}
+
+static void read_geometry_pfs_fields(vjson *src, v_ps5_geometry *out) {
+    if (!src) return;
+    if (vjson_get(src, "version") || vjson_get(src, "pfs_version")) {
+        out->pfs_version = vjson_int(vjson_get(src, "version"),
+                                     vjson_int(vjson_get(src, "pfs_version"), out->pfs_version));
+    }
+    if (vjson_get(src, "block_size_bytes")) {
+        out->block_size_bytes = (uint32_t)vjson_int(vjson_get(src, "block_size_bytes"), 0);
+    }
+    if (vjson_get(src, "block_count")) {
+        out->block_count = (uint64_t)vjson_int(vjson_get(src, "block_count"), 0);
+    }
+    if (vjson_get(src, "mode_raw")) {
+        out->mode_raw = (uint16_t)vjson_int(vjson_get(src, "mode_raw"), 0);
+    }
+    if (vjson_get(src, "backup_header_count")) {
+        out->backup_header_count = (uint32_t)vjson_int(vjson_get(src, "backup_header_count"), 0);
+    }
+    if (vjson_get(src, "fs_ext")) {
+        out->fs_ext = (uint32_t)vjson_int(vjson_get(src, "fs_ext"), 0);
+        out->has_fs_ext = 1;
+    }
+}
+
+static void read_geometry_ownership(vjson *arr, v_ps5_geometry *out) {
+    size_t i;
+    size_t n;
+    if (!arr || arr->type != VJ_ARRAY) return;
+    n = vjson_array_len(arr);
+    for (i = 0; i < n && out->ownership_count < V_PS5_MAX_OWNERSHIP; i++) {
+        vjson *item = vjson_array_at(arr, i);
+        const char *path;
+        v_ps5_ownership *entry;
+        if (!item || item->type != VJ_OBJECT) continue;
+        path = vjson_string(vjson_get(item, "path"));
+        if (!path || !path_segment_safe(path) ||
+            strlen(path) >= sizeof(out->ownership[0].path)) {
+            continue;
+        }
+        entry = &out->ownership[out->ownership_count];
+        snprintf(entry->path, sizeof(entry->path), "%s", path);
+        entry->uid = (uint32_t)vjson_int(vjson_get(item, "uid"), 0);
+        entry->gid = (uint32_t)vjson_int(vjson_get(item, "gid"), 0);
+        entry->mode = (uint16_t)vjson_int(vjson_get(item, "mode"), 0);
+        if (entry->mode > 07777) continue;
+        out->ownership_count++;
+    }
 }
 
 int v_ps5_geometry_read(const char *path, v_ps5_geometry *out) {
@@ -244,8 +466,10 @@ int v_ps5_geometry_read(const char *path, v_ps5_geometry *out) {
     size_t len = 0;
     char err[80];
     vjson *root;
+    vjson *pfs;
+    vjson *sfo;
     if (!path || !out) return -1;
-    if (v_ps5_read_bytes(path, &buf, &len, 8192) != 0) return -1;
+    if (v_ps5_read_bytes(path, &buf, &len, 262144) != 0) return -1;
     root = vjson_parse((const char *)buf, len, err, sizeof(err));
     free(buf);
     if (!root || root->type != VJ_OBJECT) {
@@ -257,25 +481,57 @@ int v_ps5_geometry_read(const char *path, v_ps5_geometry *out) {
     if (vjson_string(vjson_get(root, "platform"))) {
         snprintf(out->platform, sizeof(out->platform), "%s", vjson_string(vjson_get(root, "platform")));
     }
-    out->pfs_version = vjson_int(vjson_get(root, "pfs_version"), 0);
-    if (out->pfs_version == 0) {
-        out->pfs_version = vjson_int(vjson_get(root, "PFS version"), 2);
+    if (vjson_string(vjson_get(root, "title_id"))) {
+        snprintf(out->title_id, sizeof(out->title_id), "%s", vjson_string(vjson_get(root, "title_id")));
     }
-    out->block_size_bytes = (uint32_t)vjson_int(vjson_get(root, "block_size_bytes"), 0);
-    out->block_count = (uint64_t)vjson_int(vjson_get(root, "block_count"), 0);
-    out->mode_raw = (uint16_t)vjson_int(vjson_get(root, "mode_raw"), 0);
-    out->backup_header_count = (uint32_t)vjson_int(vjson_get(root, "backup_header_count"), 0);
-    if (vjson_get(root, "fs_ext")) {
-        out->fs_ext = (uint32_t)vjson_int(vjson_get(root, "fs_ext"), 0);
-        out->has_fs_ext = 1;
+    if (vjson_string(vjson_get(root, "save_directory"))) {
+        snprintf(out->save_directory, sizeof(out->save_directory), "%s",
+                 vjson_string(vjson_get(root, "save_directory")));
+    }
+    if (vjson_string(vjson_get(root, "save_format"))) {
+        snprintf(out->save_format, sizeof(out->save_format), "%s",
+                 vjson_string(vjson_get(root, "save_format")));
+    }
+    /* Nested pfs object (current) or flat fields (older Velocity chives.json). */
+    pfs = vjson_get(root, "pfs");
+    if (pfs && pfs->type == VJ_OBJECT) {
+        read_geometry_pfs_fields(pfs, out);
+    } else {
+        read_geometry_pfs_fields(root, out);
+        if (out->pfs_version == 0) {
+            out->pfs_version = vjson_int(vjson_get(root, "PFS version"), 2);
+        }
     }
     out->original_image_size_bytes = (uint64_t)vjson_int(vjson_get(root, "original_image_size_bytes"), 0);
+    if (vjson_string(vjson_get(root, "encrypted_name"))) {
+        const char *name = vjson_string(vjson_get(root, "encrypted_name"));
+        if (name && name[0] && !strchr(name, '/') && strstr(name, "..") == NULL &&
+            strlen(name) < sizeof(out->encrypted_name)) {
+            snprintf(out->encrypted_name, sizeof(out->encrypted_name), "%s", name);
+            snprintf(out->original_image_name, sizeof(out->original_image_name), "%s", name);
+        }
+    }
     if (vjson_string(vjson_get(root, "original_image_name"))) {
         const char *name = vjson_string(vjson_get(root, "original_image_name"));
         if (name && name[0] && !strchr(name, '/') && strstr(name, "..") == NULL &&
             strlen(name) < sizeof(out->original_image_name)) {
             snprintf(out->original_image_name, sizeof(out->original_image_name), "%s", name);
+            if (!out->encrypted_name[0]) {
+                snprintf(out->encrypted_name, sizeof(out->encrypted_name), "%s", name);
+            }
         }
+    }
+    sfo = vjson_get(root, "sfo");
+    if (sfo && sfo->type == VJ_OBJECT) {
+        out->savedata_blocks = (uint64_t)vjson_int(vjson_get(sfo, "savedata_blocks"), 0);
+        out->system_blocks = (uint64_t)vjson_int(vjson_get(sfo, "system_blocks"), 0);
+        out->has_sfo_blocks = 1;
+    }
+    read_geometry_ownership(vjson_get(root, "ownership"), out);
+    /* Older flat files always had fs_ext at the root. Nested files put it under pfs. */
+    if (!out->has_fs_ext && vjson_get(root, "fs_ext")) {
+        out->fs_ext = (uint32_t)vjson_int(vjson_get(root, "fs_ext"), 0);
+        out->has_fs_ext = 1;
     }
     vjson_free(root);
     if (out->block_size_bytes == 0 || out->block_count == 0 || out->original_image_size_bytes == 0) {
@@ -621,6 +877,22 @@ static int pfsctl_open(void) {
     return pfsctl_open_reason(NULL, 0);
 }
 
+static int errno_unsupported(int err) {
+    return err == EOPNOTSUPP || err == ENOTSUP;
+}
+
+static void append_why(char *why, size_t why_sz, const char *text) {
+    size_t used;
+    if (!why || why_sz == 0 || !text || !text[0]) return;
+    used = strlen(why);
+    if (used + 1 >= why_sz) return;
+    if (used > 0) {
+        snprintf(why + used, why_sz - used, "; %s", text);
+    } else {
+        snprintf(why, why_sz, "%s", text);
+    }
+}
+
 static int param_blob_sfo(const uint8_t *blob, size_t blob_len, uint8_t *sfo, size_t sfo_cap, size_t *sfo_len) {
     uint64_t magic;
     uint32_t ver;
@@ -639,12 +911,16 @@ static int param_blob_sfo(const uint8_t *blob, size_t blob_len, uint8_t *sfo, si
     return 0;
 }
 
-int v_ps5_param_read_sfo_reason(const char *image_path, uint8_t *sfo, size_t sfo_cap, size_t *sfo_len,
-                                char *why, size_t why_sz) {
+int v_ps5_param_read_sfo_status(const char *image_path, uint8_t *sfo, size_t sfo_cap, size_t *sfo_len,
+                                char *why, size_t why_sz, int *unsupported) {
     uint8_t *blob;
     v_ps5_param_arg arg;
-    int fd;
+    const char *devs[2];
+    int d;
+    int opened = 0;
+    int saw_unsupported = 0;
     set_why(why, why_sz, "");
+    if (unsupported) *unsupported = 0;
     if (!image_path || !sfo || !sfo_len || sfo_cap < 20) {
         set_why(why, why_sz, "param read args are invalid");
         return -1;
@@ -663,53 +939,25 @@ int v_ps5_param_read_sfo_reason(const char *image_path, uint8_t *sfo, size_t sfo
             free(blob);
             return -1;
         }
-        {
-            char open_why[160];
-            open_why[0] = '\0';
-            fd = pfsctl_open_reason(open_why, sizeof(open_why));
-            if (fd < 0) {
-                DIR *d = opendir("/dev");
-                char devs[256];
-                size_t off = 0;
-                devs[0] = '\0';
-                if (!d) {
-                    if (why && why_sz) snprintf(why, why_sz, "%s; readdir /dev errno=%d",
-                                                open_why[0] ? open_why : "open pfsctldev failed", errno);
-                } else {
-                    struct dirent *de;
-                    while ((de = readdir(d)) != NULL) {
-                        const char *n = de->d_name;
-                        if (strstr(n, "pfs") == NULL && strstr(n, "sbl") == NULL) continue;
-                        if (off > 0 && off + 1 < sizeof(devs)) devs[off++] = ',';
-                        {
-                            size_t nlen = strlen(n);
-                            size_t space = (off < sizeof(devs) - 1) ? (sizeof(devs) - 1 - off) : 0;
-                            size_t copy = nlen < space ? nlen : space;
-                            if (copy > 0) {
-                                memcpy(devs + off, n, copy);
-                                off += copy;
-                                devs[off] = '\0';
-                            }
-                        }
-                        if (off >= sizeof(devs) - 1) break;
-                    }
-                    closedir(d);
-                    if (devs[0] == '\0') snprintf(devs, sizeof(devs), "none");
-                    if (why && why_sz) snprintf(why, why_sz, "%s; /dev pfs/sbl=[%s]",
-                                                open_why[0] ? open_why : "open pfsctldev failed", devs);
-                }
-                v_ps5_priv_end(&priv);
-                free(blob);
-                return -1;
-            }
-        }
-        {
+        devs[0] = "/dev/pfsctldev";
+        devs[1] = "/dev/pfsctl";
+        for (d = 0; d < 2; d++) {
+            int fd = open(devs[d], O_RDONLY);
             unsigned cmds[2];
             int rcs[2] = {-1, -1};
             int errs[2] = {0, 0};
             int i;
             int got = 0;
             uint64_t out = 0;
+            char note[160];
+            if (fd < 0) {
+                if (errno != ENOENT) {
+                    snprintf(note, sizeof(note), "open %s errno=%d", devs[d], errno);
+                    append_why(why, why_sz, note);
+                }
+                continue;
+            }
+            opened = 1;
             cmds[0] = V_PS5_PARAM_READ;
             cmds[1] = V_PS5_PARAM_READ2;
             for (i = 0; i < 2; i++) {
@@ -722,6 +970,7 @@ int v_ps5_param_read_sfo_reason(const char *image_path, uint8_t *sfo, size_t sfo
                 errno = 0;
                 rcs[i] = ioctl(fd, cmds[i], &arg);
                 errs[i] = errno;
+                if (errno_unsupported(errs[i])) saw_unsupported = 1;
                 if (rcs[i] >= 0 &&
                     param_blob_sfo(blob, V_PS5_PARAM_BYTES, sfo, sfo_cap, sfo_len) == 0) {
                     got = 1;
@@ -729,37 +978,81 @@ int v_ps5_param_read_sfo_reason(const char *image_path, uint8_t *sfo, size_t sfo
                 }
             }
             close(fd);
-            v_ps5_priv_end(&priv);
-            if (!got) {
-                if (why && why_sz) {
-                    snprintf(why, why_sz, "param read ioctl rc=%d errno=%d; read2 rc=%d errno=%d",
-                             rcs[0], errs[0], rcs[1], errs[1]);
-                }
+            if (got) {
+                v_ps5_priv_end(&priv);
                 free(blob);
-                return -1;
+                return 0;
+            }
+            snprintf(note, sizeof(note), "%s read rc=%d errno=%d; read2 rc=%d errno=%d",
+                     devs[d] + 5, rcs[0], errs[0], rcs[1], errs[1]);
+            append_why(why, why_sz, note);
+        }
+        if (!opened) {
+            DIR *dir = opendir("/dev");
+            char names[256];
+            size_t off = 0;
+            names[0] = '\0';
+            if (!dir) {
+                append_why(why, why_sz, "param device did not open");
+            } else {
+                struct dirent *de;
+                while ((de = readdir(dir)) != NULL) {
+                    const char *n = de->d_name;
+                    if (strstr(n, "pfs") == NULL && strstr(n, "sbl") == NULL) continue;
+                    if (off > 0 && off + 1 < sizeof(names)) names[off++] = ',';
+                    {
+                        size_t nlen = strlen(n);
+                        size_t space = (off < sizeof(names) - 1) ? (sizeof(names) - 1 - off) : 0;
+                        size_t copy = nlen < space ? nlen : space;
+                        if (copy > 0) {
+                            memcpy(names + off, n, copy);
+                            off += copy;
+                            names[off] = '\0';
+                        }
+                    }
+                    if (off >= sizeof(names) - 1) break;
+                }
+                closedir(dir);
+                if (names[0] == '\0') snprintf(names, sizeof(names), "none");
+                {
+                    char note[280];
+                    snprintf(note, sizeof(note), "param device did not open; /dev pfs/sbl=[%s]", names);
+                    append_why(why, why_sz, note);
+                }
             }
         }
+        v_ps5_priv_end(&priv);
     }
+    if (unsupported) *unsupported = saw_unsupported;
+    if (why && why_sz && !why[0]) set_why(why, why_sz, "param read failed");
     free(blob);
-    return 0;
+    return -1;
+}
+
+int v_ps5_param_read_sfo_reason(const char *image_path, uint8_t *sfo, size_t sfo_cap, size_t *sfo_len,
+                                char *why, size_t why_sz) {
+    return v_ps5_param_read_sfo_status(image_path, sfo, sfo_cap, sfo_len, why, why_sz, NULL);
 }
 
 int v_ps5_param_read_sfo(const char *image_path, uint8_t *sfo, size_t sfo_cap, size_t *sfo_len) {
     return v_ps5_param_read_sfo_reason(image_path, sfo, sfo_cap, sfo_len, NULL, 0);
 }
 
-int v_ps5_param_write_sfo(const char *image_path, const uint8_t *sfo, size_t sfo_len) {
+int v_ps5_param_write_sfo_status(const char *image_path, const uint8_t *sfo, size_t sfo_len, int *unsupported) {
     uint8_t *blob;
     v_ps5_param_arg arg;
     uint64_t magic = 0x4D41524150355350ULL;
     uint32_t ver = 0;
     uint32_t off = 20;
-    int fd;
-    int rc;
+    int rc = -1;
+    int saw_unsupported = 0;
     uint8_t *check;
     size_t check_len = 0;
     char want[32];
     char got[32];
+    const char *devs[2];
+    int d;
+    if (unsupported) *unsupported = 0;
     if (!image_path || !sfo || sfo_len < 20 || sfo_len > V_PS5_PARAM_BYTES - 20) return -1;
     blob = (uint8_t *)calloc(1, V_PS5_PARAM_BYTES);
     if (!blob) return -1;
@@ -774,19 +1067,16 @@ int v_ps5_param_write_sfo(const char *image_path, const uint8_t *sfo, size_t sfo
             free(blob);
             return -1;
         }
-        fd = pfsctl_open();
-        if (fd < 0) {
-            v_ps5_priv_end(&priv);
-            free(blob);
-            return -1;
-        }
-        {
+        devs[0] = "/dev/pfsctldev";
+        devs[1] = "/dev/pfsctl";
+        for (d = 0; d < 2 && rc < 0; d++) {
+            int fd = open(devs[d], O_RDONLY);
             unsigned cmds[2];
             int i;
             uint64_t out = 0;
+            if (fd < 0) continue;
             cmds[0] = V_PS5_PARAM_WRITE;
             cmds[1] = V_PS5_PARAM_WRITE2;
-            rc = -1;
             for (i = 0; i < 2; i++) {
                 memset(&arg, 0, sizeof(arg));
                 arg.path = image_path;
@@ -795,13 +1085,15 @@ int v_ps5_param_write_sfo(const char *image_path, const uint8_t *sfo, size_t sfo
                 arg.out = &out;
                 errno = 0;
                 rc = ioctl(fd, cmds[i], &arg);
+                if (errno_unsupported(errno)) saw_unsupported = 1;
                 if (rc >= 0) break;
             }
             close(fd);
-            v_ps5_priv_end(&priv);
         }
+        v_ps5_priv_end(&priv);
     }
     free(blob);
+    if (unsupported) *unsupported = saw_unsupported;
     if (rc < 0) return -1;
     check = (uint8_t *)malloc(V_PS5_PARAM_BYTES);
     if (!check) return -1;
@@ -821,6 +1113,10 @@ int v_ps5_param_write_sfo(const char *image_path, const uint8_t *sfo, size_t sfo
     }
     free(check);
     return 0;
+}
+
+int v_ps5_param_write_sfo(const char *image_path, const uint8_t *sfo, size_t sfo_len) {
+    return v_ps5_param_write_sfo_status(image_path, sfo, sfo_len, NULL);
 }
 
 #endif

@@ -66,17 +66,17 @@ export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"
 ./scripts/build-ps5-payload.sh
 ```
 
-Equivalent CMake:
+Equivalent CMake, using a local Mac cache tree:
 
 ```sh
-cmake -S . -B build-ps5 \
+cmake -S . -B "$HOME/Library/Caches/velocity-ps5-build" \
   -DCMAKE_TOOLCHAIN_FILE="$PS5_PAYLOAD_SDK/toolchain/prospero.cmake" \
   -DVELOCITY_PS5_BUILD=ON \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build build-ps5 -j4
+cmake --build "$HOME/Library/Caches/velocity-ps5-build" -j
 ```
 
-The helper script writes `build-ps5/velocity-engine.elf` and copies the download artifact to `dist/velocity-engine.elf`. It also packages `build-ps5/app/PPSA11011`, builds the freestanding `velocity-ppsa-eboot.elf`, and builds `velocity-ppsa-install.elf`. Set `VELOCITY_PS5_HTTP_PORT` to change the manager port in that build. The product default is 8888. If CMake cannot configure on the workspace filesystem, the script retries in a local cache and copies the ELFs back to `build-ps5`. Host tests stay in the normal `build/` directory.
+The helper script compiles in `$HOME/Library/Caches/velocity-ps5-build`, copies `build-ps5/velocity-engine.elf`, and writes the download artifact to `dist/velocity-engine.elf`. It also packages `build-ps5/app/PPSA11011`, builds the freestanding `velocity-ppsa-eboot.elf`, and builds `velocity-ppsa-install.elf`. Set `VELOCITY_PS5_HTTP_PORT` to change the manager port in that build. The product default is 8888. `VELOCITY_PS5_BUILD_DIR` overrides the local compile tree. Host tests stay in a local `build/` cache when this checkout is on a network share.
 
 ## Job file
 
@@ -151,6 +151,76 @@ Upload auto-decrypt, `POST /v1/saves/{id}/decrypt`, and the decrypt, resign, rer
 The same unwrap failure also happened on the catalog copies of `SAVEDATASARC0006` and `SAVEDATA00`. The catalog `SAVEDATASARC0006` file is 17301504 bytes. The desktop file is 8388608 bytes. Both files start with header `02 00 00 00` and a sealed-key blob at `0x800` that begins with `pfsSKKey`. The two sealed blobs are different. A failed open left `needs_decrypt` true and no file list.
 
 This run shows the repaired error path. It does not show a successful decrypt, resign, reregion, or encrypt. `playable_claim` stays false.
+
+### 2026-12-14: BearSSL payload send
+
+Same development console. This send used the 8890 build with the BearSSL client (`velocity-engine.elf` 640520 bytes, SHA-256 `9005b75c6df206cae692c9e77a9d236180a7d7b2edd37167fb301747858eed20`, build `20261215-024540`). The loader on 9021 was already running. Title registration was skipped again. The new manager instance was `ae4a2d17cbe2f591`. `hardware_verified` stayed false. No `crash.log`.
+
+`GET /v1/api-help` reported `api_help_enabled` false, `enrolled` false, and `enroll_token_set` false. `/data/velocity` had no `enroll-token` or `device-token`. `manager.log` from this start included `api help waiting for enroll token`.
+
+This run shows the payload started on 8890. It does not show a console HTTPS enroll, claim, or pairing-key result.
+
+### 2026-12-14: param header read on 8890
+
+Same development console. The manager was instance `1c4fcddc937d5971`, build `20261215-030517`, listening on 8890. Port 8888 was a different server. The key helper on 8887 was listening and could derive keys. `hardware_verified` stayed false. No `crash.log`.
+
+The live jobs used catalog save `18cd4210_PPSA38500_sdimg_SAVEDATASARC0006`. That catalog file stayed 17301504 bytes. Resign, reregion, and encrypt failed in about a second. The worker error was `IO_ERROR`, message `real PS5 param.sfo could not be read from the staged image`, detail `param read ioctl rc=-1 errno=45; read2 rc=-1 errno=45`. The image was copied under `/data`. `/dev/pfsctldev` opened. Both header commands were rejected with errno 45, operation not supported. Nothing mounted.
+
+That catalog image's param region at `0xC00` starts with zeros. A desktop file with the same name is a different 8388608-byte image. The failed jobs used the catalog save.
+
+This run shows unwrap got past the earlier zero-key failure. It does not show a successful decrypt, resign, reregion, or encrypt. A later payload, build `20261215-032422`, was compiled on the Mac for port 8890. That build was not sent in this record. `playable_claim` stays false.
+
+### 2026-12-14: dashboard decrypt, reregion, and encrypt
+
+Same development console. The manager was instance `44d08445938bad82`, build `20261215-035148`, listening on 8890. Port 8888 was a different server. `hardware_verified` stayed false. The dashboard at `http://<ps5-ip>:8890/` reported `ps5-unverified` and `hardware verified: no`.
+
+The catalog save `18cd4210_PPSA38500_sdimg_SAVEDATASARC0006` stayed 17301504 bytes with SHA-256 `9fd70e9f5c11fcc9e27f72b345b3502af1e2d4f82149c2e2255d48af9c7a5d1e`. No import ran.
+
+Decrypt from the Decrypt tab copied the save tree. The staged files included `SARC0006`, `sce_sys/param.sfo`, and `PARAM.SFO`. The decrypt note said the console save mount copied decrypted files and playability is not claimed.
+
+Reregion from the Jobs tab used title id `PPSA99999`. Job `vw-1797309397-000005` completed. The output tree `param.sfo` had `TITLE_ID` `PPSA99999`. The rewritten image was 17301504 bytes.
+
+Encrypt from the Encrypt tab completed as job `vw-1797309420-000006`. The output image was 17301504 bytes with SHA-256 `3685ae5ee6180af41877defdf51292081e81915b6bfd109d75349cf6696c70b3`. The transform report set `console_mount_used` true and `playable_claim` false.
+
+This run shows the dashboard can decrypt, reregion, and encrypt that catalog save on this console. It does not claim the rewritten or rebuilt save is playable. `hardware_verified` stays false.
+
+### 2026-12-14: staged chain payload comparison prep
+
+Same development console. The first send of build `20261215-043759` did not replace the running manager. Shutdown returned `409` because a save mount was still marked active. After unmount, that build started as instance `800e5c28cb511ee9`. Decrypt used the staged tree. Reregion then failed with `PARAM.SFO parse failed` because a 1024-byte `PARAMS` field does not fit the SFO report buffer. The parser now skips a field that is in bounds and too large to report. Title id and account id stay readable and patchable.
+
+The follow-up payload is `velocity-engine.elf` 673760 bytes, SHA-256 `e0a861cdd3884f41dc759ce5b8da2a5e135e7b3b9f3d4aa400e2e5ba55821b3a`, build `20261215-044747`, manager port 8890. The loader on 9021 was already running. The new manager instance was `da0303c352434910`. `hardware_verified` stayed false. No `crash.log`. Port 8888 was still zftpd. Another save manager was not answering on 8082.
+
+The same catalog save was used. Decrypt copied the tree. Reregion job `vw-1797311305-000001` used `/data/save_files/staged/18cd4210_PPSA38500_sdimg_SAVEDATASARC0006/save` and completed. Browse `sce_sys/param.sfo` then had `TITLE_ID` `PPSA99999`. Resign job `vw-1797311308-000002` kept that title id and wrote the test account id into `sce_sys/param.sfo`. Encrypt job `vw-1797311310-000003` used the same staged tree and wrote a 17301504-byte image with SHA-256 `fa2773918bbab76fd2e9115bf9f867bf0ae3c3693c1adcd3afc10616a841c2b1`. The catalog image hash stayed `9fd70e9f5c11fcc9e27f72b345b3502af1e2d4f82149c2e2255d48af9c7a5d1e`. The tree-root `PARAM.SFO` copy still had the original title id. `sce_sys/param.sfo` is the rewritten file.
+
+### 2026-12-14: side-by-side check on the same save
+
+Same development console and the same catalog save. Velocity was stopped, then the other local save-manager payload from `~/PS5-live/payloads` was sent to the already-running loader on 9021. That ELF is 1866856 bytes, SHA-256 `b1d8c2b4f8f3f97273a774e4efeda32273ede6217de1be171c816224b98ac277`. It answered on 8082. No API key was used. This was that local payload only.
+
+Mount of the live catalog save, then unmount, changed the catalog image hash to `ad681dbd3731aa74546bf02552ae8592f9256d84af114d2867b7127ab2df3a62`. The original image was restored from the earlier FTP copy, SHA-256 `9fd70e9f5c11fcc9e27f72b345b3502af1e2d4f82149c2e2255d48af9c7a5d1e`. Later work used upload temp copies under `/data/save_files`, not the live catalog path.
+
+Decrypt matched Velocity on the shared content files from that source image:
+
+| File | Match |
+| --- | --- |
+| `sce_sys/param.sfo` | yes |
+| `SARC0006` | yes |
+| `chives.dat` | yes |
+| `sce_sys/keystone` | yes |
+| `sce_sys/icon0.png` | yes |
+
+`chives.json` did not match on that run. The other download zip also did not include Velocity's root `PARAM.SFO`, `PS5IMAGE`, or `PS5KEY` helpers.
+
+The other local save manager has no reregion job. Resign (`POST /api/resign`) and encrypt (`POST /api/encrypt_upload`) both returned `Zero fs_ext does not match the source-bound physical-SFO profile; output withheld; output was not published or installed`. Its logs showed the same PS5PARAM ioctl errno 45 path Velocity hit before its fallback. Velocity had already completed resign, reregion, and encrypt on the staged tree for this save. It did not publish a resign or encrypt image to compare byte-for-byte.
+
+The other save manager was shut down with `/api/shutdown`. Velocity build `20261215-044747` was sent again. New instance `7ef66689152de327`. Catalog hash stayed the restored original. `hardware_verified` stayed false. `playable_claim` stays false.
+
+### 2026-12-14: chives.json schema alignment
+
+Velocity now writes this chives geometry schema: `title_id`, `save_directory`, `save_format`, `encrypted_name`, nested `pfs` (logical block count from the image header at `0x38`, `fs_ext` from `0x368`), nested `sfo` block counts, and an `ownership` list. Older flat chives.json files still load for encrypt. `SAVEDATA_BLOCKS` / `SYSTEM_BLOCKS` format `0x0004` values decode as integers, and SFO keys longer than 15 characters (such as `SAVEDATA_DIRECTORY`) stay readable. Ownership is collected from the live mount before unmount. Velocity still keeps `PARAM.SFO` / `PS5IMAGE` / `PS5KEY` / `PS5PARAM_SIZE` sidecars for its own encrypt path.
+
+### 2026-12-14: console side-by-side after chives update
+
+Build `20261215-051335` was loaded on the development console (later instance `67f2679a9bf4f01d` after the ownership-from-mount fix). Same catalog save as before. Velocity decrypt content files matched the other save manager byte-for-byte (`param.sfo`, `SARC0006`, `chives.dat`, `keystone`, `icon0.png`). After the mount-ownership fix, `chives.json` matched on `pfs`, `sfo`, ownership, and core fields. Velocity sets `encrypted_name` to `sdimg_SAVEDATASARC0006`. The other upload decrypt left that field blank on this path. Velocity reregion (`PPSA99999`), resign (test account id), and encrypt all completed. Encrypt image SHA-256 `7ba4bee000c332af2e1f6eefa7ed8ac2f6fe7ff54f99184aa062f9445347d84a` (17301504 bytes). The other resign and encrypt_upload again withheld with `Zero fs_ext does not match the source-bound physical-SFO profile`. That other manager has no reregion job. Catalog was not imported. `hardware_verified` stayed false. `playable_claim` stays false.
 
 ## Host probe
 

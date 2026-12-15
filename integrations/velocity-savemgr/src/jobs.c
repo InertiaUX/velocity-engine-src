@@ -1,7 +1,10 @@
 #include "velocity_savemgr/jobs.h"
+#include "velocity_savemgr/app.h"
 #include "velocity_savemgr/detect.h"
 #include "velocity_savemgr/json.h"
+#include "velocity_savemgr/layout.h"
 #include "velocity_savemgr/path.h"
+#include "velocity_savemgr/saves.h"
 
 #include "velocity/error.h"
 #include "velocity/adapter.h"
@@ -233,9 +236,8 @@ int vsm_jobs_run_contract(vsm_jobs *jobs, const char *job_json, size_t job_len, 
     return run_parsed_job(jobs, &job, "", out, code, message, message_sz);
 }
 
-int vsm_jobs_submit(vsm_jobs *jobs, vsm_adapter *adapter, vsm_uploads *uploads, const char *body,
-                    size_t body_len, vsm_job_record **out, vsm_error_code *code, char *message,
-                    size_t message_sz) {
+int vsm_jobs_submit(vsm_jobs *jobs, vsm_app *app, const char *body, size_t body_len,
+                    vsm_job_record **out, vsm_error_code *code, char *message, size_t message_sz) {
     vsm_json *root;
     const char *operation;
     const char *save_id;
@@ -245,6 +247,8 @@ int vsm_jobs_submit(vsm_jobs *jobs, vsm_adapter *adapter, vsm_uploads *uploads, 
     const char *key;
     const vsm_save *save;
     const vsm_upload *upload;
+    vsm_adapter *adapter;
+    vsm_uploads *uploads;
     char operation_buf[32];
     char save_id_buf[65];
     char account_buf[80];
@@ -262,9 +266,11 @@ int vsm_jobs_submit(vsm_jobs *jobs, vsm_adapter *adapter, vsm_uploads *uploads, 
     v_job job;
     v_error parse;
 
-    if (!jobs || !adapter || !body || !out || !code || !message) {
+    if (!jobs || !app || !app->adapter || !body || !out || !code || !message) {
         return -1;
     }
+    adapter = app->adapter;
+    uploads = &app->uploads;
     root = vsm_json_parse(body, body_len, err, sizeof(err));
     if (!root) {
         *code = VSM_INVALID_REQUEST;
@@ -331,11 +337,12 @@ int vsm_jobs_submit(vsm_jobs *jobs, vsm_adapter *adapter, vsm_uploads *uploads, 
     }
     if (strcmp(operation, "encrypt") == 0 || strcmp(operation, "resign") == 0 ||
         strcmp(operation, "reregion") == 0) {
-        char staged[512];
-        if (snprintf(staged, sizeof(staged), "%s/staged/%s/save", adapter->save_files_root, save_id) <
-                (int)sizeof(staged) &&
-            access(staged, R_OK) == 0) {
-            snprintf(path, sizeof(path), "%s", staged);
+        if (vsm_saves_prepare_job_tree(app, save_id, path, sizeof(path), message, message_sz) != 0) {
+            *code = VSM_IO_ERROR;
+            if (!message[0]) {
+                snprintf(message, message_sz, "Staged save tree could not be prepared.");
+            }
+            return -1;
         }
     }
     if (strcmp(operation, "resign") == 0 && !account_id[0] && username[0]) {
@@ -420,7 +427,23 @@ int vsm_jobs_submit(vsm_jobs *jobs, vsm_adapter *adapter, vsm_uploads *uploads, 
         snprintf(message, message_sz, "Worker job could not be built.");
         return -1;
     }
-    return run_parsed_job(jobs, &job, save_id, out, code, message, message_sz);
+    if (run_parsed_job(jobs, &job, save_id, out, code, message, message_sz) != 0) {
+        return -1;
+    }
+    if (*out && strcmp((*out)->state, "completed") == 0 &&
+        (strcmp(operation, "resign") == 0 || strcmp(operation, "reregion") == 0)) {
+        const v_artifact *tree = v_artifact_list_find_id(&job.outputs, "save-tree");
+        if (!tree || !tree->local_path[0] ||
+            vsm_saves_adopt_job_tree(app, save_id, tree->local_path) != 0) {
+            *code = VSM_IO_ERROR;
+            snprintf(message, message_sz, "Staged save copy could not be updated.");
+            snprintf((*out)->state, sizeof((*out)->state), "failed");
+            snprintf((*out)->error_code, sizeof((*out)->error_code), "IO_ERROR");
+            snprintf((*out)->error_message, sizeof((*out)->error_message), "%s", message);
+            return -1;
+        }
+    }
+    return 0;
 }
 
 vsm_job_record *vsm_jobs_find(vsm_jobs *jobs, const char *id) {

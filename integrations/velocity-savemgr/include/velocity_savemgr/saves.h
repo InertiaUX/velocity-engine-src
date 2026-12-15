@@ -11,6 +11,9 @@ int vsm_saves_source_path(vsm_app *app, const char *save_id, char *out, size_t o
 int vsm_saves_find_bin(vsm_app *app, const char *save_id, char *out, size_t out_sz);
 int vsm_saves_load_key(const char *bin_path, unsigned char key[32]);
 int vsm_saves_decrypt(vsm_app *app, const char *save_id, char *detail, size_t detail_sz);
+int vsm_saves_prepare_job_tree(vsm_app *app, const char *save_id, char *out, size_t out_sz,
+                               char *detail, size_t detail_sz);
+int vsm_saves_adopt_job_tree(vsm_app *app, const char *save_id, const char *src_tree);
 int vsm_saves_list_files_json(vsm_app *app, const char *save_id, char *out, size_t out_sz);
 int vsm_saves_file_path(vsm_app *app, const char *save_id, const char *rel, char *out, size_t out_sz);
 int vsm_saves_write_file(vsm_app *app, const char *save_id, const char *rel, const char *src_path);

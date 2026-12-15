@@ -112,7 +112,7 @@ Host decrypt copies already-open trees and fails closed on encrypted images. Hos
 
 | Mode | Command | Behavior |
 |---|---|---|
-| Host (default) | `cmake -S . -B build && cmake --build build` | Full core, CLI, tests. No SDK required. |
+| Host (default) | `cmake -S . -B "$HOME/Library/Caches/velocity-worker-build" && cmake --build "$HOME/Library/Caches/velocity-worker-build"` | Full core, CLI, tests. No SDK required. Compile on the local Mac disk. |
 | PS5 payload | `./scripts/build-ps5-payload.sh` | Builds `velocity-engine.elf`, copies it to `dist/velocity-engine.elf`, and packages the PPSA app plus installer ELF. Host tests are not part of this build. **An ELF is not a verified console run.** |
 | Tests off | `-DVELOCITY_BUILD_TESTS=OFF` | Library + CLI only. |
 | CLI off | `-DVELOCITY_BUILD_CLI=OFF` | Library + tests only. |

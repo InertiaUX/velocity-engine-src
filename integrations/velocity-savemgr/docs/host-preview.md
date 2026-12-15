@@ -6,9 +6,9 @@ This runbook starts the manager process on the development machine.
 
 ```sh
 cd integrations/velocity-savemgr
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build -j4
-cd build && ctest --output-on-failure
+cmake -S . -B "$HOME/Library/Caches/velocity-savemgr-build" -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$HOME/Library/Caches/velocity-savemgr-build" -j
+cd "$HOME/Library/Caches/velocity-savemgr-build" && ctest --output-on-failure
 ```
 
 ## Preview
@@ -43,7 +43,7 @@ HTTPS transfer rehearsal, still local:
 
 That starts a local TLS broker, enrolls the host manager over HTTPS, and checks that a local dashboard job and status request stay responsive. The claimed API job must finish with a completed worker result. A leftover output directory for the same job id does not count as success.
 
-A remote broker such as `https://api.vty.dev` also needs the enroll token. Loopback smoke scripts still enroll with no token. Console HTTPS to the VPS stays closed until the payload has a TLS client.
+Console payloads enroll with `https://api.vty.dev` and no shared secret. Host preview does not enroll on its own. Host preview still refuses encrypted-image decrypt and encrypt. A compiled console TLS client is not a recorded console HTTPS run.
 
 ## What this preview proves
 

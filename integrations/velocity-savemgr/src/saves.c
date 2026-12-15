@@ -151,6 +151,72 @@ static int stage_tree(vsm_app *app, const char *save_id, char *tree, size_t tree
     return vsm_ensure_dir(tree);
 }
 
+int vsm_saves_prepare_job_tree(vsm_app *app, const char *save_id, char *out, size_t out_sz,
+                               char *detail, size_t detail_sz) {
+    char stage[512];
+    char tree[512];
+    if (!app || !save_id || !out || !detail) {
+        return -1;
+    }
+    detail[0] = '\0';
+    if (vsm_saves_stage_root(app, save_id, stage, sizeof(stage)) != 0 ||
+        snprintf(tree, sizeof(tree), "%s/save", stage) >= (int)sizeof(tree)) {
+        snprintf(detail, detail_sz, "Staged save path could not be created.");
+        return -1;
+    }
+    if (!vsm_path_is_dir(tree)) {
+        if (vsm_saves_decrypt(app, save_id, detail, detail_sz) != 0) {
+            return -1;
+        }
+    }
+    if (!vsm_path_is_dir(tree)) {
+        snprintf(detail, detail_sz, "Decrypt this save before encrypt, resign, or reregion.");
+        return -1;
+    }
+    snprintf(out, out_sz, "%s", tree);
+    return 0;
+}
+
+int vsm_saves_adopt_job_tree(vsm_app *app, const char *save_id, const char *src_tree) {
+    char stage[512];
+    char dest[512];
+    char next[512];
+    int skipped = 0;
+    vsm_upload *upload;
+    if (!app || !save_id || !src_tree || !vsm_path_is_dir(src_tree)) {
+        return -1;
+    }
+    if (vsm_saves_stage_root(app, save_id, stage, sizeof(stage)) != 0 || vsm_ensure_dir(stage) != 0 ||
+        snprintf(dest, sizeof(dest), "%s/save", stage) >= (int)sizeof(dest) ||
+        snprintf(next, sizeof(next), "%s/save.next", stage) >= (int)sizeof(next)) {
+        return -1;
+    }
+    if (strcmp(src_tree, dest) == 0) {
+        return 0;
+    }
+    if (vsm_path_is_dir(next) && v_cleanup_workspace(next) != 0) {
+        return -1;
+    }
+    if (v_copy_path(src_tree, next, &skipped) != 0) {
+        (void)v_cleanup_workspace(next);
+        return -1;
+    }
+    if (vsm_path_is_dir(dest) && v_cleanup_workspace(dest) != 0) {
+        (void)v_cleanup_workspace(next);
+        return -1;
+    }
+    if (rename(next, dest) != 0) {
+        (void)v_cleanup_workspace(next);
+        return -1;
+    }
+    upload = vsm_uploads_find_mut(&app->uploads, save_id);
+    if (upload) {
+        snprintf(upload->tree_path, sizeof(upload->tree_path), "%s", dest);
+        upload->decrypted = 1;
+    }
+    return 0;
+}
+
 int vsm_saves_decrypt(vsm_app *app, const char *save_id, char *detail, size_t detail_sz) {
     char source[512];
     char stage[512];

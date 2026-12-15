@@ -98,6 +98,19 @@ static int decode_special(const uint8_t *bytes, size_t len, uint32_t data_table_
         entry->type = V_SFO_TYPE_UTF8_SPECIAL;
         return 0;
     }
+    /* SAVEDATA_BLOCKS / SYSTEM_BLOCKS are 4- or 8-byte little-endian counts.
+     * They often look like short UTF-8 ("@") when the first byte is printable
+     * and the rest is zero, so decode them as integers before the string path. */
+    if (key && (strcmp(key, "SAVEDATA_BLOCKS") == 0 || strcmp(key, "SYSTEM_BLOCKS") == 0) &&
+        (data_len == 4 || data_len == 8)) {
+        uint64_t value = data_len >= 8
+                             ? ((uint64_t)rd32(bytes + data_abs) |
+                                ((uint64_t)rd32(bytes + data_abs + 4) << 32))
+                             : (uint64_t)rd32(bytes + data_abs);
+        snprintf(entry->value, sizeof(entry->value), "%llu", (unsigned long long)value);
+        entry->type = V_SFO_TYPE_UINT32;
+        return 0;
+    }
     if (field_is_binary(bytes + data_abs, data_len)) {
         if ((size_t)data_len * 2 + 1 > sizeof(entry->value)) return -1;
         format_le_hex(bytes + data_abs, data_len, entry->value, sizeof(entry->value));
@@ -130,7 +143,7 @@ int v_sfo_parse(const uint8_t *bytes, size_t len, v_sfo_document *doc) {
         const char *key = (const char *)(bytes + key_abs);
         size_t key_remain = len - (size_t)key_abs;
         size_t klen = strnlen(key, key_remain);
-        if (klen == 0 || klen >= sizeof(doc->items[0].key)) {
+        if (klen == 0 || klen >= V_MAX_SFO_KEY) {
             doc->skipped++;
             continue;
         }
@@ -141,12 +154,28 @@ int v_sfo_parse(const uint8_t *bytes, size_t len, v_sfo_document *doc) {
         tmp.key[klen] = '\0';
 
         int decoded = 0;
+        uint64_t data_abs = (uint64_t)data_table_off + data_rel;
+        int in_bounds = data_len > 0 && data_abs < len && data_abs + data_len <= len;
+        int too_large = data_len >= sizeof(tmp.value) ||
+                        (format == 0x0004 && (size_t)data_len * 2 + 1 > sizeof(tmp.value));
         if (format == 0x0204) {
             decoded = decode_utf8(bytes, len, data_table_off, data_rel, data_len, &tmp, V_SFO_TYPE_UTF8) == 0;
-            if (!decoded) return -1;
+            if (!decoded) {
+                if (in_bounds && too_large) {
+                    doc->skipped++;
+                    continue;
+                }
+                return -1;
+            }
         } else if (format == 0x0004) {
             decoded = decode_special(bytes, len, data_table_off, data_rel, data_len, tmp.key, &tmp) == 0;
-            if (!decoded) return -1;
+            if (!decoded) {
+                if (in_bounds && too_large) {
+                    doc->skipped++;
+                    continue;
+                }
+                return -1;
+            }
         } else if (format == 0x0404) {
             if (data_len < 4) return -1;
             uint64_t data_abs = (uint64_t)data_table_off + data_rel;

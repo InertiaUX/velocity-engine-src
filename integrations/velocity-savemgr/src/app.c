@@ -303,6 +303,7 @@ int vsm_app_init(vsm_app *app, vsm_adapter *adapter, const char *ui_dir) {
     vsm_uploads_init(&app->uploads);
     vsm_api_help_init(&app->api_help, adapter->work_root);
     (void)vsm_api_help_load_token(&app->api_help);
+    vsm_api_help_apply_builtin_enroll(&app->api_help);
     return vsm_jobs_init(&app->jobs, adapter);
 }
 
@@ -314,11 +315,10 @@ void vsm_app_idle(vsm_app *app) {
 
 #ifdef VELOCITY_PLATFORM_PS5_BUILD
 static void background_api_help(vsm_app *app) {
-    static int logged_wait;
     static time_t last_try;
     time_t now = time(NULL);
     pthread_mutex_lock(&app->mu);
-    if (!app->api_help.enroll_token[0] || !app->api_help.device_token[0]) {
+    if (!app->api_help.device_token[0]) {
         (void)vsm_api_help_load_token(&app->api_help);
     }
     if (app->api_help.device_token[0]) {
@@ -332,14 +332,6 @@ static void background_api_help(vsm_app *app) {
             return;
         }
         pthread_mutex_unlock(&app->mu);
-        return;
-    }
-    if (!app->api_help.enroll_token[0]) {
-        pthread_mutex_unlock(&app->mu);
-        if (!logged_wait) {
-            vsm_manager_log("api help waiting for enroll token");
-            logged_wait = 1;
-        }
         return;
     }
     if (last_try != 0 && now - last_try < 5) {
@@ -630,8 +622,8 @@ static void handle_job_submit(vsm_app *app, const vsm_request *req, vsm_response
     app->local_pending = 1;
     pthread_mutex_lock(&app->mu);
     snprintf(app->mode, sizeof(app->mode), "local");
-    if (vsm_jobs_submit(&app->jobs, app->adapter, &app->uploads, req->body, req->body_len, &job, &code,
-                        message, sizeof(message)) != 0 ||
+    if (vsm_jobs_submit(&app->jobs, app, req->body, req->body_len, &job, &code, message,
+                        sizeof(message)) != 0 ||
         !job) {
         snprintf(app->mode, sizeof(app->mode), "idle");
         pthread_mutex_unlock(&app->mu);

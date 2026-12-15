@@ -108,6 +108,68 @@ static void test_sfo_special(void) {
     (void)make_sfo_special;
 }
 
+static void test_sfo_block_counts(void) {
+    uint8_t buf[128];
+    v_sfo_document doc;
+    const v_sfo_entry *saved;
+    const v_sfo_entry *system;
+    memset(buf, 0, sizeof(buf));
+    memcpy(buf, "\x00PSF", 4);
+    put32(buf + 4, 0x00000101);
+    put32(buf + 8, 52);  /* 20 + 2*16 */
+    put32(buf + 12, 82); /* 52 + SAVEDATA_BLOCKS\0SYSTEM_BLOCKS\0 (30) */
+    put32(buf + 16, 2);
+
+    put16(buf + 20, 0); put16(buf + 22, 0x0004);
+    put32(buf + 24, 8); put32(buf + 28, 8); put32(buf + 32, 0);
+
+    put16(buf + 36, 16); put16(buf + 38, 0x0004);
+    put32(buf + 40, 8); put32(buf + 44, 8); put32(buf + 48, 8);
+
+    memcpy(buf + 52, "SAVEDATA_BLOCKS\0SYSTEM_BLOCKS\0", 30);
+    buf[82] = 0x40; /* 64 little-endian */
+    buf[90] = 0x40;
+
+    CHECK(v_sfo_parse(buf, 98, &doc) == 0, "block-count SFO parses");
+    saved = v_sfo_get(&doc, "SAVEDATA_BLOCKS");
+    system = v_sfo_get(&doc, "SYSTEM_BLOCKS");
+    CHECK(saved && strcmp(saved->value, "64") == 0, "SAVEDATA_BLOCKS decoded as 64");
+    CHECK(system && strcmp(system->value, "64") == 0, "SYSTEM_BLOCKS decoded as 64");
+}
+
+static void test_sfo_large_params_skipped(void) {
+    uint8_t buf[1600];
+    v_sfo_document doc;
+    memset(buf, 0, sizeof(buf));
+    memcpy(buf, "\x00PSF", 4);
+    put32(buf + 4, 0x00000101);
+    put32(buf + 8, 52);   /* 20 + 2*16 */
+    put32(buf + 12, 72);  /* 52 + TITLE_ID\0PARAMS\0 */
+    put32(buf + 16, 2);
+
+    put16(buf + 20, 0); put16(buf + 22, 0x0204);
+    put32(buf + 24, 10); put32(buf + 28, 12); put32(buf + 32, 0);
+
+    put16(buf + 36, 9); put16(buf + 38, 0x0004);
+    put32(buf + 40, 1024); put32(buf + 44, 1024); put32(buf + 48, 12);
+
+    memcpy(buf + 52, "TITLE_ID\0PARAMS\0", 16);
+    memcpy(buf + 72, "PPSA38500\0", 10);
+    memset(buf + 84, 0xA5, 1024);
+
+    CHECK(v_sfo_parse(buf, 84 + 1024, &doc) == 0, "SFO with oversized PARAMS still parses");
+    CHECK(v_sfo_get(&doc, "TITLE_ID") != NULL, "TITLE_ID remains readable");
+    CHECK(v_sfo_get(&doc, "TITLE_ID") && strcmp(v_sfo_get(&doc, "TITLE_ID")->value, "PPSA38500") == 0,
+          "TITLE_ID value kept");
+    CHECK(v_sfo_get(&doc, "PARAMS") == NULL, "oversized PARAMS skipped from the report");
+    CHECK(doc.skipped >= 1, "oversized PARAMS counted as skipped");
+    CHECK(v_sfo_patch_value(buf, 84 + 1024, "TITLE_ID", "PPSA99999") == 0,
+          "TITLE_ID can still be patched");
+    CHECK(v_sfo_parse(buf, 84 + 1024, &doc) == 0, "patched oversized SFO parses");
+    CHECK(v_sfo_get(&doc, "TITLE_ID") && strcmp(v_sfo_get(&doc, "TITLE_ID")->value, "PPSA99999") == 0,
+          "patched TITLE_ID round trip");
+}
+
 static void test_classify(void) {
     uint8_t sfo[4] = { 0x00, 'P', 'S', 'F' };
     uint8_t zip[4] = { 'P', 'K', 0x03, 0x04 };
@@ -295,6 +357,8 @@ int main(void) {
     printf("Running inspect tests...\n");
     test_sfo_parse();
     test_sfo_special();
+    test_sfo_block_counts();
+    test_sfo_large_params_skipped();
     test_classify();
     test_inspect_file();
     test_inspect_directory();

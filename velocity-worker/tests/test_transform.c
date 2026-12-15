@@ -327,6 +327,17 @@ static void test_ps5_roundtrip_host(void) {
     if (img_fd < 0 || !dir) return;
     close(img_fd);
     CHECK(write_ps5_fixture_image(image) == 0, "PS5 image fixture written");
+    CHECK(v_ps5_param_region_starts_blank(image) == 1, "fixture param region starts blank");
+    {
+        FILE *nf = fopen(image, "r+b");
+        CHECK(nf != NULL, "fixture opens for a nonzero param byte");
+        if (nf) {
+            CHECK(fseek(nf, 0xC00, SEEK_SET) == 0 && fputc(0xAA, nf) != EOF, "param region marked nonzero");
+            fclose(nf);
+            CHECK(v_ps5_param_region_starts_blank(image) == 0, "nonzero param region is not blank");
+            CHECK(write_ps5_fixture_image(image) == 0, "blank fixture restored");
+        }
+    }
     f = fopen(image, "rb");
     CHECK(f != NULL, "PS5 fixture opens");
     if (f) {
@@ -545,12 +556,63 @@ static void test_worker_http(void) {
     waitpid(pid, NULL, 0);
 }
 
+static void test_chives_geometry_roundtrip(void) {
+    char dir_template[] = "/tmp/velocity-chives-XXXXXX";
+    char *dir = mkdtemp(dir_template);
+    char image_path[512];
+    char geo_path[512];
+    char dat_path[512];
+    v_ps5_geometry written;
+    v_ps5_geometry read_back;
+    v_ps5_geometry from_image;
+    CHECK(dir != NULL, "chives temp dir created");
+    if (!dir) return;
+
+    snprintf(image_path, sizeof(image_path), "%s/sdimg_SAVEDATASARC0006", dir);
+    CHECK(write_ps5_fixture_image(image_path) == 0, "geometry source image written");
+    CHECK(v_ps5_geometry_from_image(image_path, &from_image) == 0, "geometry loads from image header");
+    CHECK(from_image.block_count == 128, "image geometry uses logical block_count");
+    CHECK(from_image.block_size_bytes == 65536, "image geometry keeps block size");
+    CHECK(from_image.has_fs_ext == 1, "image geometry records fs_ext");
+
+    snprintf(dat_path, sizeof(dat_path), "%s/chives.dat", dir);
+    CHECK(write_text(dat_path, "x") == 0, "ownership sample file written");
+    written = from_image;
+    snprintf(written.title_id, sizeof(written.title_id), "PPSA38500");
+    snprintf(written.save_directory, sizeof(written.save_directory), "SAVEDATASARC0006");
+    snprintf(written.save_format, sizeof(written.save_format), "ppr");
+    snprintf(written.encrypted_name, sizeof(written.encrypted_name), "sdimg_SAVEDATASARC0006");
+    written.savedata_blocks = 64;
+    written.system_blocks = 64;
+    written.has_sfo_blocks = 1;
+    CHECK(v_ps5_geometry_collect_ownership(dir, &written) == 0, "ownership collected");
+    CHECK(written.ownership_count >= 2, "ownership includes chives.json and chives.dat");
+    CHECK(strcmp(written.ownership[0].path, "chives.json") == 0, "chives.json listed first");
+
+    snprintf(geo_path, sizeof(geo_path), "%s/chives.json", dir);
+    CHECK(v_ps5_geometry_write(geo_path, &written) == 0, "nested chives.json written");
+    CHECK(v_ps5_geometry_read(geo_path, &read_back) == 0, "nested chives.json reads");
+    CHECK(strcmp(read_back.title_id, "PPSA38500") == 0, "title_id round trips");
+    CHECK(strcmp(read_back.save_directory, "SAVEDATASARC0006") == 0, "save_directory round trips");
+    CHECK(strcmp(read_back.encrypted_name, "sdimg_SAVEDATASARC0006") == 0, "encrypted_name round trips");
+    CHECK(read_back.block_count == 128, "pfs block_count round trips");
+    CHECK(read_back.savedata_blocks == 64 && read_back.system_blocks == 64, "sfo blocks round trip");
+    CHECK(read_back.has_fs_ext == 1 && read_back.fs_ext == 0, "fs_ext round trips");
+    CHECK(read_back.ownership_count >= 2, "ownership round trips");
+
+    unlink(geo_path);
+    unlink(dat_path);
+    unlink(image_path);
+    rmdir(dir);
+}
+
 int main(void) {
     printf("Running transform tests...\n");
     test_sfo_patch();
     test_real_sfo_layout();
     test_host_transforms();
     test_ps5_roundtrip_host();
+    test_chives_geometry_roundtrip();
     test_worker_http();
     printf("transform: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

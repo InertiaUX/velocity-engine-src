@@ -366,12 +366,24 @@ async function loadBackupSettings() {
   els.backupDriveFolder.value = settings.drive_folder_id || "";
 }
 
+function jobNote(result, fallback) {
+  const diagnostics = result && result.diagnostics;
+  if (Array.isArray(diagnostics) && diagnostics[0]) {
+    return diagnostics[0];
+  }
+  if (result && result.error && result.error.message) {
+    return result.error.message;
+  }
+  return fallback;
+}
+
 async function runJob(operation, extra = {}) {
   els.jobError.hidden = true;
   const saveId = extra.save_id || els.jobSave.value || state.selectedId;
   if (!saveId) {
     throw new Error("Select a save first.");
   }
+  els.jobResult.textContent = "Running...";
   const body = {
     operation,
     save_id: saveId,
@@ -662,6 +674,8 @@ els.tvOpen.addEventListener("click", async () => {
 
 els.jobForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  els.jobSubmit.disabled = true;
+  els.jobResult.textContent = "Running...";
   try {
     if (els.jobOperation.value === "resign") {
       const resolved = await showResolvedAccount(els.jobUsername.value, els.jobAccountResolved);
@@ -672,6 +686,9 @@ els.jobForm.addEventListener("submit", async (event) => {
   } catch (error) {
     els.jobError.hidden = false;
     els.jobError.textContent = error.message;
+    els.jobResult.textContent = error.message;
+  } finally {
+    els.jobSubmit.disabled = !state.capabilities.jobs;
   }
 });
 
@@ -688,6 +705,8 @@ els.jobList.addEventListener("click", async (event) => {
 });
 
 els.decryptRun.addEventListener("click", async () => {
+  els.decryptRun.disabled = true;
+  els.decryptNote.textContent = "Running...";
   try {
     if (state.selectedId) {
       const data = await api(`/v1/saves/${state.selectedId}/decrypt`, { method: "POST", body: "{}" });
@@ -695,31 +714,44 @@ els.decryptRun.addEventListener("click", async () => {
       await loadFiles(state.selectedId);
       return;
     }
-    await runJob("decrypt");
+    const result = await runJob("decrypt");
+    els.decryptNote.textContent = jobNote(result, "Decrypt finished.");
     setTab("jobs");
   } catch (error) {
     els.decryptNote.textContent = error.message;
+  } finally {
+    els.decryptRun.disabled = !state.capabilities.decrypt;
   }
 });
 
 els.encryptRun.addEventListener("click", async () => {
+  els.encryptRun.disabled = true;
+  els.encryptNote.textContent = "Running...";
   try {
-    await runJob("encrypt");
+    const result = await runJob("encrypt");
+    els.encryptNote.textContent = jobNote(result, "Encrypt finished. Playability is not claimed.");
     setTab("jobs");
   } catch (error) {
     els.encryptNote.textContent = error.message;
+  } finally {
+    els.encryptRun.disabled = !state.capabilities.encrypt;
   }
 });
 
 els.resignForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  els.resignRun.disabled = true;
+  els.resignNote.textContent = "Running...";
   try {
     const target = resignTarget();
     const resolved = await showResolvedAccount(target, els.resignAccountResolved);
-    await runJob("resign", { username: target, account_id: resolved.account_id });
+    const result = await runJob("resign", { username: target, account_id: resolved.account_id });
+    els.resignNote.textContent = jobNote(result, "Resign finished. Playability is not claimed.");
     setTab("jobs");
   } catch (error) {
     els.resignNote.textContent = error.message;
+  } finally {
+    els.resignRun.disabled = !state.capabilities.resign;
   }
 });
 

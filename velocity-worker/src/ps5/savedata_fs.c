@@ -267,7 +267,7 @@ static int write_real_sfo(const char *out_dir, const uint8_t *sfo, size_t sfo_le
 }
 
 static int write_sidecars(const char *image_path, const char *out_dir, const uint8_t key[32],
-                          const uint8_t *sfo, size_t sfo_len) {
+                          const uint8_t *sfo, size_t sfo_len, const v_ps5_geometry *ownership_src) {
     char path[1024];
     v_ps5_geometry geometry;
     struct stat st;
@@ -293,25 +293,27 @@ static int write_sidecars(const char *image_path, const char *out_dir, const uin
         }
         geometry.mode_raw = 13;
         geometry.backup_header_count = 1;
+        geometry.has_fs_ext = 1;
     }
-    {
-        v_ps5_geometry from_sfo;
-        if (v_ps5_geometry_from_sfo(sfo, sfo_len, (uint64_t)st.st_size, &from_sfo) == 0) {
-            geometry.fs_ext = from_sfo.fs_ext;
-            geometry.has_fs_ext = 1;
-            if (from_sfo.block_count) geometry.block_count = from_sfo.block_count;
-            geometry.original_image_size_bytes = from_sfo.original_image_size_bytes;
-        } else {
-            geometry.has_fs_ext = 1;
-        }
-    }
+    /* Keep PFS fields from the image header. SFO only supplies metadata and
+     * the nested sfo block counts; do not overwrite logical block_count. */
+    (void)v_ps5_geometry_fill_sfo_meta(sfo, sfo_len, &geometry);
     {
         const char *base = strrchr(image_path, '/');
         base = base ? base + 1 : image_path;
         if (base[0] && !strchr(base, '/') && strstr(base, "..") == NULL &&
-            strlen(base) < sizeof(geometry.original_image_name)) {
+            strlen(base) < sizeof(geometry.encrypted_name)) {
+            snprintf(geometry.encrypted_name, sizeof(geometry.encrypted_name), "%s", base);
             snprintf(geometry.original_image_name, sizeof(geometry.original_image_name), "%s", base);
         }
+    }
+    if (!geometry.has_fs_ext) geometry.has_fs_ext = 1;
+    if (ownership_src && ownership_src->ownership_count) {
+        geometry.ownership_count = ownership_src->ownership_count;
+        memcpy(geometry.ownership, ownership_src->ownership,
+               (size_t)ownership_src->ownership_count * sizeof(geometry.ownership[0]));
+    } else {
+        (void)v_ps5_geometry_collect_ownership(out_dir, &geometry);
     }
     snprintf(path, sizeof(path), "%s/chives.json", out_dir);
     return v_ps5_geometry_write(path, &geometry);
@@ -342,6 +344,68 @@ static int copy_tree_into_mount(const char *src_dir, const char *mount_point) {
 
 static int sfo_bytes_real(const uint8_t *sfo, size_t len) {
     return sfo && len >= 20 && memcmp(sfo, "\x00PSF", 4) == 0;
+}
+
+static void param_fail_detail(char *dst, size_t dst_sz, const char *why, const char *path) {
+    const char *region = (path && v_ps5_param_region_starts_blank(path)) ? "blank" : "nonzero";
+    snprintf(dst, dst_sz, "%s; header region starts %s",
+             (why && why[0]) ? why : (path ? path : "param read failed"), region);
+}
+
+static int param_read_paths(const char *staged, const char *original, uint8_t *sfo, size_t cap,
+                            size_t *len, char *why, size_t why_sz, int *unsupported) {
+    int unsup = 0;
+    int unsup2 = 0;
+    char why2[240];
+    if (unsupported) *unsupported = 0;
+    if (why && why_sz) why[0] = '\0';
+    if (v_ps5_param_read_sfo_status(staged, sfo, cap, len, why, why_sz, &unsup) == 0 &&
+        sfo_bytes_real(sfo, *len)) {
+        return 0;
+    }
+    if (original && staged && strcmp(original, staged) != 0) {
+        why2[0] = '\0';
+        if (v_ps5_param_read_sfo_status(original, sfo, cap, len, why2, sizeof(why2), &unsup2) == 0 &&
+            sfo_bytes_real(sfo, *len)) {
+            if (why && why_sz) why[0] = '\0';
+            return 0;
+        }
+        if (unsup2) unsup = 1;
+        if (why && why_sz && why2[0]) {
+            size_t used = why[0] ? strlen(why) : 0;
+            if (used == 0) {
+                snprintf(why, why_sz, "%s", why2);
+            } else if (used + 12 < why_sz) {
+                snprintf(why + used, why_sz - used, "; original %s", why2);
+            }
+        }
+    }
+    if (unsupported) *unsupported = unsup;
+    return -1;
+}
+
+static int mounted_sfo_path(const char *mount_point, char *path, size_t path_sz) {
+    if (!mount_point || !path || path_sz < 16) return -1;
+    snprintf(path, path_sz, "%s/sce_sys/param.sfo", mount_point);
+    if (path_is_reg(path)) return 0;
+    snprintf(path, path_sz, "%s/PARAM.SFO", mount_point);
+    return path_is_reg(path) ? 0 : -1;
+}
+
+static int read_mounted_real_sfo(const char *mount_point, uint8_t *sfo, size_t cap, size_t *len) {
+    char path[1024];
+    uint8_t *buf = NULL;
+    size_t n = 0;
+    if (mounted_sfo_path(mount_point, path, sizeof(path)) != 0) return -1;
+    if (v_ps5_read_bytes(path, &buf, &n, cap) != 0) return -1;
+    if (!sfo_bytes_real(buf, n)) {
+        free(buf);
+        return -1;
+    }
+    memcpy(sfo, buf, n);
+    *len = n;
+    free(buf);
+    return 0;
 }
 
 static int patch_mounted_sfo(const char *path, const char *key, const char *value) {
@@ -388,20 +452,26 @@ v_error v_savedata_decrypt_image(const char *image_path, const char *out_dir,
     if (ensure_mount_dirs(&err) != 0) return err;
     if (prepare_mount_source(image_path, 0, mount, &mount_src, &err) != 0) return err;
     ps5 = image_kind(mount_src) == V_CONTAINER_PS5_IMAGE;
+    int header_block = 0;
+    char why[240];
+    char detail[256];
+    int unsupported = 0;
+    why[0] = '\0';
     if (ps5) {
-        char why[192];
         if (recover_ps5_key(mount_src, key, mount_key, &err) != 0) {
             discard_stage(mount);
             return err;
         }
-        why[0] = '\0';
-        /* The real param.sfo is in the header of the /data copy. The file
-         * inside the image is a zero placeholder. */
-        if (v_ps5_param_read_sfo_reason(mount_src, sfo, sizeof(sfo), &sfo_len, why, sizeof(why)) != 0 ||
-            !sfo_bytes_real(sfo, sfo_len)) {
+        /* Prefer the protected header on the /data copy, then the original
+         * path. Errno 45 means this image has no protected param block. */
+        if (param_read_paths(mount_src, image_path, sfo, sizeof(sfo), &sfo_len, why, sizeof(why),
+                             &unsupported) == 0) {
+            header_block = 1;
+        } else if (!unsupported) {
             discard_stage(mount);
+            param_fail_detail(detail, sizeof(detail), why, mount_src);
             v_error_set(&err, VERR_IO, "real PS5 param.sfo could not be read from the staged image",
-                        why[0] ? why : mount_src);
+                        detail);
             return err;
         }
     } else {
@@ -415,23 +485,41 @@ v_error v_savedata_decrypt_image(const char *image_path, const char *out_dir,
     }
     err = mount_prepared(mount_src, mount_key, mount);
     if (err.code != VERR_OK) return err;
+    if (ps5 && !header_block) {
+        if (read_mounted_real_sfo(mount->mount_point, sfo, sizeof(sfo), &sfo_len) != 0) {
+            v_savedata_unmount(mount);
+            param_fail_detail(detail, sizeof(detail), why[0] ? why : "mounted param.sfo is not a real SFO",
+                              mount_src);
+            v_error_set(&err, VERR_IO, "real PS5 param.sfo could not be read from the staged image",
+                        detail);
+            return err;
+        }
+    }
     if (mkdir(out_dir, 0700) != 0 && errno != EEXIST) {
         v_savedata_unmount(mount);
         v_error_set(&err, VERR_IO, "cannot create decrypt output", out_dir);
         return err;
     }
-    if (v_copy_path(mount->mount_point, out_dir, &skipped) != 0) {
-        v_savedata_unmount(mount);
-        v_error_set(&err, VERR_IO, "failed to copy mounted save", out_dir);
-        return err;
-    }
-    err = v_savedata_unmount(mount);
-    if (err.code != VERR_OK) return err;
-    if (ps5) {
-        if (write_real_sfo(out_dir, sfo, sfo_len) != 0 ||
-            write_sidecars(image_path, out_dir, mount_key, sfo, sfo_len) != 0) {
-            v_error_set(&err, VERR_IO, "failed to write decrypted PS5 sidecars", out_dir);
+    {
+        v_ps5_geometry ownership = {0};
+        if (ps5) {
+            /* Capture mount ownership before unmount so chives.json matches
+             * the live save modes recorded from the same mount. */
+            (void)v_ps5_geometry_collect_ownership(mount->mount_point, &ownership);
+        }
+        if (v_copy_path(mount->mount_point, out_dir, &skipped) != 0) {
+            v_savedata_unmount(mount);
+            v_error_set(&err, VERR_IO, "failed to copy mounted save", out_dir);
             return err;
+        }
+        err = v_savedata_unmount(mount);
+        if (err.code != VERR_OK) return err;
+        if (ps5) {
+            if (write_real_sfo(out_dir, sfo, sfo_len) != 0 ||
+                write_sidecars(image_path, out_dir, mount_key, sfo, sfo_len, &ownership) != 0) {
+                v_error_set(&err, VERR_IO, "failed to write decrypted PS5 sidecars", out_dir);
+                return err;
+            }
         }
     }
     return err;
@@ -492,13 +580,18 @@ static v_error encrypt_ps5_roundtrip(const char *src_dir, const char *image_path
     }
     {
         const char *header_path = mount.stage_copy[0] ? mount.stage_copy : image_path;
-        if (v_ps5_param_write_sfo(header_path, sfo, sfo_len) != 0) {
-            free(sfo);
-            abort_encrypt_output(&mount, image_path, plan.original_image);
-            v_error_set(&err, VERR_IO, "failed to write real PS5 param metadata", header_path);
-            return err;
-        }
-        if (v_ps5_sfo_account_id(sfo, sfo_len, account, sizeof(account)) == 0) {
+        int unsupported = 0;
+        if (v_ps5_param_write_sfo_status(header_path, sfo, sfo_len, &unsupported) != 0) {
+            if (unsupported && sfo_bytes_real(sfo, sfo_len)) {
+                /* This image keeps param.sfo as a file. The tree copy already
+                 * wrote that file before unmount. */
+            } else {
+                free(sfo);
+                abort_encrypt_output(&mount, image_path, plan.original_image);
+                v_error_set(&err, VERR_IO, "failed to write real PS5 param metadata", header_path);
+                return err;
+            }
+        } else if (v_ps5_sfo_account_id(sfo, sfo_len, account, sizeof(account)) == 0) {
             uint8_t check[V_PS5_PARAM_BYTES];
             size_t check_len = 0;
             char got[32];
@@ -588,9 +681,12 @@ v_error v_savedata_rewrite_mounted_sfo(const char *image_path, const char *out_i
     uint8_t mount_key[32];
     uint8_t *sfo = NULL;
     size_t sfo_len = 0;
-    char why[192];
+    char why[240];
+    char detail[256];
     char mounted_sfo[1024];
     int skipped = 0;
+    int unsupported = 0;
+    int header_block = 0;
     v_error_clear(&err);
     if (!image_path || !out_image || !sfo_key || !sfo_value || !sfo_key[0] || !sfo_value[0]) {
         v_error_set(&err, VERR_INVALID_ARGUMENT, "rewrite args are incomplete", NULL);
@@ -615,12 +711,15 @@ v_error v_savedata_rewrite_mounted_sfo(const char *image_path, const char *out_i
         v_error_set(&err, VERR_IO, "rewrite buffer alloc failed", NULL);
         return err;
     }
-    if (v_ps5_param_read_sfo_reason(mount_src, sfo, V_PS5_PARAM_BYTES, &sfo_len, why, sizeof(why)) != 0 ||
-        !sfo_bytes_real(sfo, sfo_len)) {
+    if (param_read_paths(mount_src, image_path, sfo, V_PS5_PARAM_BYTES, &sfo_len, why, sizeof(why),
+                         &unsupported) == 0) {
+        header_block = 1;
+    } else if (!unsupported) {
         free(sfo);
         discard_stage(&mount);
+        param_fail_detail(detail, sizeof(detail), why, mount_src);
         v_error_set(&err, VERR_IO, "real PS5 param.sfo could not be read from the staged image",
-                    why[0] ? why : mount_src);
+                    detail);
         return err;
     }
     err = mount_prepared(mount_src, mount_key, &mount);
@@ -628,11 +727,22 @@ v_error v_savedata_rewrite_mounted_sfo(const char *image_path, const char *out_i
         free(sfo);
         return err;
     }
-    snprintf(mounted_sfo, sizeof(mounted_sfo), "%s/sce_sys/param.sfo", mount.mount_point);
-    if (v_ps5_write_bytes(mounted_sfo, sfo, sfo_len) != 0) {
+    if (header_block) {
+        snprintf(mounted_sfo, sizeof(mounted_sfo), "%s/sce_sys/param.sfo", mount.mount_point);
+        if (v_ps5_write_bytes(mounted_sfo, sfo, sfo_len) != 0) {
+            free(sfo);
+            v_savedata_unmount(&mount);
+            v_error_set(&err, VERR_IO, "failed to install real PS5 param.sfo into the mount", mounted_sfo);
+            return err;
+        }
+    } else if (mounted_sfo_path(mount.mount_point, mounted_sfo, sizeof(mounted_sfo)) != 0 ||
+               read_mounted_real_sfo(mount.mount_point, sfo, V_PS5_PARAM_BYTES, &sfo_len) != 0) {
         free(sfo);
         v_savedata_unmount(&mount);
-        v_error_set(&err, VERR_IO, "failed to install real PS5 param.sfo into the mount", mounted_sfo);
+        param_fail_detail(detail, sizeof(detail), why[0] ? why : "mounted param.sfo is not a real SFO",
+                          mount_src);
+        v_error_set(&err, VERR_IO, "real PS5 param.sfo could not be read from the staged image",
+                    detail);
         return err;
     }
     free(sfo);
@@ -660,12 +770,17 @@ v_error v_savedata_rewrite_mounted_sfo(const char *image_path, const char *out_i
         discard_stage(&mount);
         return err;
     }
-    if (v_ps5_param_write_sfo(mount_src, sfo, sfo_len) != 0) {
-        free(sfo);
-        discard_stage(&mount);
-        v_error_set(&err, VERR_IO, "failed to write the patched PS5 param.sfo into the image header",
-                    mount_src);
-        return err;
+    if (header_block) {
+        unsupported = 0;
+        if (v_ps5_param_write_sfo_status(mount_src, sfo, sfo_len, &unsupported) != 0) {
+            if (!(unsupported && sfo_bytes_real(sfo, sfo_len))) {
+                free(sfo);
+                discard_stage(&mount);
+                v_error_set(&err, VERR_IO, "failed to write the patched PS5 param.sfo into the image header",
+                            mount_src);
+                return err;
+            }
+        }
     }
     free(sfo);
     if (v_copy_path(mount_src, out_image, &skipped) != 0) {

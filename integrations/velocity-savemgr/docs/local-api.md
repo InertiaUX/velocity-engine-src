@@ -195,6 +195,8 @@ Submits a local worker job.
 
 `save_id` may be a catalog save or an upload id. Resign accepts `username` or `account_id`. A username is resolved from the local catalog. Reregion still needs the new `title_id`. Detected PPSA is the current title, not the rewrite target.
 
+Encrypt, resign, and reregion run against the staged save tree. If that tree is missing, the manager decrypts or copies the save there first. After a completed resign or reregion, the rewritten tree is copied back to the staged folder, so Browse shows the new `TITLE_ID` or `ACCOUNT_ID`. Encrypt then rebuilds from that staged tree. Original catalog files stay untouched until import.
+
 The manager maps the save to an absolute path and runs the Velocity Worker job contract in-process. The response is the worker result JSON.
 
 ### `GET /v1/jobs`
@@ -225,11 +227,11 @@ Local-only is the default.
 }
 ```
 
-`enroll_token` is the broker enroll token. If the broker has no separate enroll token, the submit token still works for enroll. The manager stores it locally with mode `0600` and sends it only when enrolling. `GET /v1/api-help` reports `enroll_token_set` and never returns the token. Loopback HTTP is accepted for the local fixture and needs no enroll token. Any other broker URL must be `https://`. If the broker is unreachable or the certificate fails, local jobs keep working.
+`enroll_token` is an optional broker enroll token. The console payload enrolls against `https://api.vty.dev` with no shared secret and stores only its device token. A pasted token is stored with mode `0600` and sent only when enrolling. `GET /v1/api-help` reports `enroll_token_set` and never returns a token. Loopback HTTP is accepted for the local fixture. Any other broker URL must be `https://`. If the broker is unreachable or the certificate fails, local jobs keep working.
 
 ### `POST /v1/saves/{id}/decrypt`, `/mount`, `/unmount`
 
-Decrypt stages a readable tree. Host decrypt of already-open trees copies files. Encrypted-image decrypt and mount stay console-only.
+Decrypt stages a readable tree. Host decrypt of already-open trees copies files. Encrypted-image decrypt and mount stay console-only. Later encrypt, resign, and reregion jobs use that staged tree.
 
 ### `POST /v1/usb/export`
 

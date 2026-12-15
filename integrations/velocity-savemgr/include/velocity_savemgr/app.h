@@ -40,7 +40,7 @@ typedef struct {
     size_t file_len;
 } vsm_response;
 
-typedef struct {
+typedef struct vsm_app {
     vsm_adapter *adapter;
     vsm_jobs jobs;
     vsm_uploads uploads;

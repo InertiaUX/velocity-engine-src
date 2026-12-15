@@ -28,9 +28,9 @@ typedef struct {
 
 int vsm_jobs_init(vsm_jobs *jobs, vsm_adapter *adapter);
 int vsm_jobs_op_supported(const char *operation);
-int vsm_jobs_submit(vsm_jobs *jobs, vsm_adapter *adapter, vsm_uploads *uploads, const char *body,
-                    size_t body_len, vsm_job_record **out, vsm_error_code *code, char *message,
-                    size_t message_sz);
+typedef struct vsm_app vsm_app;
+int vsm_jobs_submit(vsm_jobs *jobs, vsm_app *app, const char *body, size_t body_len,
+                    vsm_job_record **out, vsm_error_code *code, char *message, size_t message_sz);
 int vsm_jobs_run_contract(vsm_jobs *jobs, const char *job_json, size_t job_len, vsm_job_record **out,
                           vsm_error_code *code, char *message, size_t message_sz);
 vsm_job_record *vsm_jobs_find(vsm_jobs *jobs, const char *id);

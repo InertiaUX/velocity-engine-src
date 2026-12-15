@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #define V_MAX_SFO_KEYS 64
+#define V_MAX_SFO_KEY 64
 #define V_MAX_SFO_VALUE 256
 
 typedef enum {
@@ -14,7 +15,7 @@ typedef enum {
 } v_sfo_type;
 
 typedef struct {
-    char key[16];
+    char key[V_MAX_SFO_KEY];
     v_sfo_type type;
     char value[V_MAX_SFO_VALUE];
 } v_sfo_entry;

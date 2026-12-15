@@ -135,6 +135,25 @@ if(VELOCITY_PS5_BUILD)
     VELOCITY_SAVEMGR_BUILD_ID="${VELOCITY_SAVEMGR_BUILD_ID}"
     VELOCITY_SAVEMGR_DEFAULT_HTTP_PORT=${VELOCITY_PS5_HTTP_PORT}u)
 
+  # The enroll token admits workers. It is not the submit token, and it is not
+  # committed. Each console enrolls once and stores its own device token.
+  set(VELOCITY_ENROLL_HEADER "${CMAKE_CURRENT_BINARY_DIR}/vsm_builtin_enroll.h")
+  set(_velocity_enroll "$ENV{VELOCITY_API_ENROLL_TOKEN}")
+  string(LENGTH "${_velocity_enroll}" _velocity_enroll_len)
+  if(_velocity_enroll_len GREATER 0)
+    if(_velocity_enroll_len LESS 8 OR _velocity_enroll_len GREATER 79 OR NOT _velocity_enroll MATCHES "^[A-Za-z0-9._~+/-]+$")
+      message(FATAL_ERROR "VELOCITY_API_ENROLL_TOKEN is not a valid enroll token")
+    endif()
+    file(WRITE "${VELOCITY_ENROLL_HEADER}" "#define VSM_BUILTIN_ENROLL_TOKEN \"${_velocity_enroll}\"\n")
+    message(STATUS "PS5 payload will enroll itself with the Velocity API")
+  else()
+    file(WRITE "${VELOCITY_ENROLL_HEADER}" "/* No built-in enroll token. Set VELOCITY_API_ENROLL_TOKEN when configuring a release payload. */\n")
+    message(STATUS "PS5 payload has no built-in API enroll token")
+  endif()
+  unset(_velocity_enroll)
+  unset(_velocity_enroll_len)
+  target_include_directories(velocity_savemgr_ps5 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
   set(VELOCITY_PPSA_EMBED "${CMAKE_CURRENT_BINARY_DIR}/ppsa_embed.c")
   set_source_files_properties("${VELOCITY_PPSA_EMBED}" PROPERTIES GENERATED TRUE)
   if(NOT EXISTS "${VELOCITY_PPSA_EMBED}")
