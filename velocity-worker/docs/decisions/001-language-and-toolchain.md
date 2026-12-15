@@ -26,7 +26,7 @@ We evaluated PS5 development requirements and the toolchains available in this w
 
 ## Relationship to upstream references
 
-Upstream references use C, Nim, and C++ in their console-side work. **This ADR does not adopt a language because upstream uses it.** The choice is based on:
+Other console save tools use C, Nim, and C++. **This ADR does not adopt a language because another project uses it.** The choice is based on:
 
 1. Host-side testability without a console or SDK.
 2. A clear FFI-friendly boundary for any future SDK-backed adapter.

@@ -4,7 +4,7 @@ Local PS5 save manager for Velocity. The manager is the product worker. A comput
 
 Host preview serves that dashboard on `http://127.0.0.1:8888`. The console target binds `0.0.0.0:8888` and toasts `Open http://<ip>:8888 on your computer`. Hardware success is not claimed until a recorded console run.
 
-This tree is a clean-room rewrite. See `docs/decisions/0003-velocity-savemgr-product.md`, `0004-savemgr-clean-room.md`, `0005-savemgr-runtime.md`, `0006-local-first-manager.md`, and `0012-lan-open-manager.md`.
+This tree is a clean-room rewrite.
 
 ## Current status
 

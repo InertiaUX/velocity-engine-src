@@ -503,8 +503,8 @@ v_error v_savedata_decrypt_image(const char *image_path, const char *out_dir,
     {
         v_ps5_geometry ownership = {0};
         if (ps5) {
-            /* Capture mount ownership before unmount so chives.json matches
-             * the live save modes recorded from the same mount. */
+            /* Capture mount ownership before unmount so chives.json records
+             * the live save modes from this mount. */
             (void)v_ps5_geometry_collect_ownership(mount->mount_point, &ownership);
         }
         if (v_copy_path(mount->mount_point, out_dir, &skipped) != 0) {

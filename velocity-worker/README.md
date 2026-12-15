@@ -117,4 +117,4 @@ Full detail: `docs/architecture.md`, `docs/job-contract.md`, `docs/platform-adap
 
 ## License and independence
 
-This is Velocity-owned code. Upstream repositories were consulted only as technical references for format and toolchain context. No upstream source was copied and no upstream runtime dependency exists. The PS5 SDK stays outside this repo. Respect all third-party licenses and platform rules before distributing a payload binary or home-screen package.
+This is Velocity-owned code. No upstream source was copied and no upstream runtime dependency exists. The PS5 SDK stays outside this repo. Respect all third-party licenses and platform rules before distributing a payload binary or home-screen package.

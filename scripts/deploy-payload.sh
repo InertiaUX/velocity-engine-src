@@ -60,7 +60,7 @@ if ! port_open "$HOST" "$PORT"; then
 fi
 
 if curl -fsS -m 2 "http://${HOST}:8082/api/status" >/dev/null 2>&1 || port_open "$HOST" 8082; then
-  echo "Another save manager is answering on port 8082. Stop it before sending Velocity." >&2
+  echo "Port 8082 is answering. Stop that process before sending Velocity." >&2
   exit 1
 fi
 

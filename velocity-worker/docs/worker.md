@@ -1,6 +1,6 @@
 # Worker HTTP runtime
 
-Velocity Worker can stay resident and accept the same job contract over HTTP. This is the console worker path. It is Velocity-owned and does not speak another product's routes.
+Velocity Worker can stay resident and accept the same job contract over HTTP. This is the console worker path. It is Velocity-owned.
 
 ## Listen address
 

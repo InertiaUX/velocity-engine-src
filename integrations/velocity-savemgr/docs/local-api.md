@@ -4,7 +4,7 @@ Version: `v1`
 Contract status: local-first manager  
 Audience: manager dashboard, later companion clients
 
-This is a Velocity-owned local contract. It is not an upstream save-manager API.
+This is a Velocity-owned local contract.
 
 ## Transport
 

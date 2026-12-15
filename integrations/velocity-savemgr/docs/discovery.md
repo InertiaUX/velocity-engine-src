@@ -2,7 +2,7 @@
 
 Velocity managers announce that they are running so Velocity Desktop can notice them on the local network.
 
-This is a Velocity-owned contract. It is not an upstream search protocol.
+This is a Velocity-owned contract.
 
 ## Ports
 

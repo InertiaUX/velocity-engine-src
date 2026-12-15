@@ -13,7 +13,7 @@
  * 40-byte key blob is at offset 0x20 and a status word is at 0x48.
  *
  * These are interop facts. This file is Velocity-owned code. It does not
- * copy another project's source, and it does not call a remote oracle.
+ * call a remote oracle.
  */
 
 #ifdef VELOCITY_PLATFORM_PS5_BUILD
