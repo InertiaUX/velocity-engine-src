@@ -1,0 +1,23 @@
+# OS / editor
+.DS_Store
+._*
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Builds
+build/
+build-ps5/
+dist/
+*.o
+*.elf
+.cache/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log

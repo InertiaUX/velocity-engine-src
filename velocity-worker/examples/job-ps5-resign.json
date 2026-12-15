@@ -1,0 +1,17 @@
+{
+  "job_id": "ps5-resign",
+  "contract_version": "1.0.0",
+  "platform": "ps5",
+  "operation": "resign",
+  "inputs": [
+    {
+      "id": "save-1",
+      "local_path": "/absolute/path/to/decrypted/save",
+      "media_type": "inode/directory"
+    }
+  ],
+  "options": {
+    "account_id": "0123456789abcdef"
+  },
+  "timeout_seconds": 120
+}

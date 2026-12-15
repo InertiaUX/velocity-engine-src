@@ -1,0 +1,17 @@
+{
+  "job_id": "ps5-payload-inspect",
+  "contract_version": "1.0.0",
+  "platform": "ps5",
+  "operation": "inspect",
+  "inputs": [
+    {
+      "id": "save-input",
+      "local_path": "/data/velocity/input/PARAM.SFO",
+      "media_type": "application/octet-stream"
+    }
+  ],
+  "options": {
+    "detail": "basic"
+  },
+  "timeout_seconds": 120
+}

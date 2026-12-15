@@ -1,0 +1,10 @@
+#ifndef VELOCITY_VERSION_H
+#define VELOCITY_VERSION_H
+
+#ifndef VELOCITY_VERSION
+#define VELOCITY_VERSION "0.4.0"
+#endif
+
+#define VELOCITY_JOB_CONTRACT_VERSION "1.0.0"
+
+#endif

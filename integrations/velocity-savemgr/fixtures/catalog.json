@@ -1,0 +1,42 @@
+{
+  "users": [
+    { "uid": "10000001", "username": "preview-a" },
+    { "uid": "10000002", "username": "preview-b" }
+  ],
+  "saves": [
+    {
+      "id": "sav-ps5-alpha-1",
+      "uid": "10000001",
+      "platform": "ps5",
+      "title_id": "PPSA00001",
+      "title_name": "Fixture Title Alpha",
+      "save_name": "autosave",
+      "size_bytes": 1048576,
+      "modified_at": "2026-12-01T12:00:00Z"
+    },
+    {
+      "id": "sav-ps5-alpha-2",
+      "uid": "10000001",
+      "platform": "ps5",
+      "title_id": "PPSA00001",
+      "title_name": "Fixture Title Alpha",
+      "save_name": "slot-2",
+      "size_bytes": 2097152,
+      "modified_at": "2026-12-02T09:30:00Z"
+    },
+    {
+      "id": "sav-ps4-beta-1",
+      "uid": "10000002",
+      "platform": "ps4",
+      "title_id": "CUSA00002",
+      "title_name": "Fixture Title Beta",
+      "save_name": "manual",
+      "size_bytes": 524288,
+      "modified_at": "2026-11-20T18:15:00Z"
+    }
+  ],
+  "usb": [
+    { "id": "usb0", "label": "Fixture USB 0", "present": true },
+    { "id": "usb1", "label": "Fixture USB 1", "present": false }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "platform": "ps5",
+  "operation": "validate",
+  "inputs": [
+    {
+      "id": "save-dir",
+      "local_path": "/absolute/path/to/ps5/save/directory",
+      "media_type": "application/octet-stream"
+    }
+  ],
+  "options": {
+    "detail": "basic"
+  },
+  "timeout_seconds": 120
+}

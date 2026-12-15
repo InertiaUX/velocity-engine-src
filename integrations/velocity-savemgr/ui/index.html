@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>Velocity Manager</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <p class="eyebrow">Local manager</p>
+      <h1>Velocity</h1>
+    </div>
+    <div class="top-actions">
+      <p id="status-line" class="status-line">Checking local process...</p>
+      <button type="button" id="tv-open" disabled>Show on TV</button>
+      <a class="tv-link" href="/tv">TV page</a>
+    </div>
+  </header>
+
+  <section id="workspace" hidden>
+    <nav class="tabs" aria-label="Manager sections">
+      <button type="button" class="tab active" data-tab="browse">Browse</button>
+      <button type="button" class="tab" data-tab="accounts">Accounts</button>
+      <button type="button" class="tab" data-tab="jobs">Jobs</button>
+      <button type="button" class="tab" data-tab="decrypt">Decrypt</button>
+      <button type="button" class="tab" data-tab="encrypt">Encrypt</button>
+      <button type="button" class="tab" data-tab="resign">Resign</button>
+      <button type="button" class="tab" data-tab="import">Import</button>
+      <button type="button" class="tab" data-tab="settings">Settings</button>
+    </nav>
+
+    <section id="tab-browse" class="panel tab-panel">
+      <div id="drop-zone" class="drop-zone" tabindex="0">
+        <p>Drop a save here. Images, PARAM.SFO, folders, and a PS4 .bin key are accepted.</p>
+        <label class="note" for="drop-files">Or choose files</label>
+        <input id="drop-files" type="file" multiple>
+      </div>
+      <p id="drop-status" class="note"></p>
+      <div class="toolbar">
+        <label for="user-filter">User</label>
+        <select id="user-filter"></select>
+        <label for="platform-filter">Platform</label>
+        <select id="platform-filter">
+          <option value="">All</option>
+          <option value="ps5">PS5</option>
+          <option value="ps4">PS4</option>
+        </select>
+      </div>
+      <div class="browse-grid">
+        <div>
+          <h2>Saves</h2>
+          <ul id="save-list" class="save-list"></ul>
+        </div>
+        <div>
+          <h2>Save detail</h2>
+          <div id="save-detail" class="detail">Select a save to inspect metadata.</div>
+          <div class="actions">
+            <button type="button" id="mount-btn" disabled>Mount</button>
+            <button type="button" id="unmount-btn" disabled>Unmount</button>
+            <button type="button" id="usb-export-btn" disabled>Export to USB</button>
+            <button type="button" id="backup-btn">Backup</button>
+          </div>
+          <p id="action-note" class="note"></p>
+          <h3>Files</h3>
+          <ul id="file-list" class="save-list"></ul>
+          <form id="file-edit-form" class="job-form">
+            <label for="file-path">File path in the staged save</label>
+            <input id="file-path" placeholder="PARAM.SFO or sce_sys/param.sfo">
+            <label for="file-replace">Replace or add file</label>
+            <input id="file-replace" type="file">
+            <button type="submit" id="file-edit-btn">Write staged file</button>
+          </form>
+          <p class="note">Edits stay on a staged copy. Original console saves stay untouched until import.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-accounts" class="panel tab-panel" hidden>
+      <h2>Accounts</h2>
+      <p class="note">PlayStation users already on this console. Velocity has no accounts of its own.</p>
+      <ul id="account-list" class="save-list"></ul>
+      <p id="account-note" class="note"></p>
+    </section>
+
+    <section id="tab-jobs" class="panel tab-panel" hidden>
+      <h2>Jobs</h2>
+      <p>Jobs run in this manager process. Original saves stay untouched.</p>
+      <form id="job-form" class="job-form">
+        <label for="job-upload">Upload save</label>
+        <input id="job-upload" type="file">
+        <div id="job-detect" class="detail">Select a save or upload a file to detect headers, PPSA, and account.</div>
+        <label for="job-save">Save</label>
+        <select id="job-save"></select>
+        <label for="job-operation">Operation</label>
+        <select id="job-operation">
+          <option value="inspect">Inspect</option>
+          <option value="validate">Validate</option>
+          <option value="decrypt">Decrypt</option>
+          <option value="encrypt">Encrypt</option>
+          <option value="resign">Resign</option>
+          <option value="reregion">Reregion</option>
+        </select>
+        <label for="job-username">PlayStation username</label>
+        <input id="job-username" placeholder="needed for resign">
+        <p id="job-account-resolved" class="note"></p>
+        <label for="job-title">New title ID</label>
+        <input id="job-title" placeholder="needed for reregion">
+        <button type="submit" id="job-submit">Run job</button>
+      </form>
+      <p id="job-error" class="error" hidden></p>
+      <pre id="job-result" class="job-result">No job yet.</pre>
+      <h3>Recent jobs</h3>
+      <ul id="job-list" class="save-list"></ul>
+    </section>
+
+    <section id="tab-decrypt" class="panel tab-panel" hidden>
+      <h2>Decrypt</h2>
+      <p>Drop a save on Browse, or decrypt the selected save. Encrypted images decrypt on the console. The user does not type a key.</p>
+      <button type="button" id="decrypt-run">Decrypt selected save</button>
+      <p id="decrypt-note" class="note"></p>
+    </section>
+
+    <section id="tab-encrypt" class="panel tab-panel" hidden>
+      <h2>Encrypt</h2>
+      <p>Rebuild a console save image from a decrypted archive.</p>
+      <button type="button" id="encrypt-run">Encrypt selected save</button>
+      <p id="encrypt-note" class="note"></p>
+    </section>
+
+    <section id="tab-resign" class="panel tab-panel" hidden>
+      <h2>Resign</h2>
+      <p>Retarget a save to another local account ID.</p>
+      <form id="resign-form">
+        <label for="resign-user">Console user</label>
+        <select id="resign-user"></select>
+        <label for="resign-username">Or type a PlayStation username or account ID</label>
+        <input id="resign-username">
+        <p id="resign-account-resolved" class="note"></p>
+        <button type="submit" id="resign-run">Resign selected save</button>
+      </form>
+      <p id="resign-note" class="note"></p>
+    </section>
+
+    <section id="tab-import" class="panel tab-panel" hidden>
+      <h2>Import</h2>
+      <p>Install a save onto a chosen user after an overwrite check.</p>
+      <form id="import-form" class="job-form">
+        <label for="import-user">User</label>
+        <select id="import-user"></select>
+        <label class="check"><input id="import-overwrite" type="checkbox"> Overwrite if the save already exists</label>
+        <button type="submit" id="import-run">Import selected save</button>
+      </form>
+      <p id="import-note" class="note"></p>
+    </section>
+
+    <section id="tab-settings" class="panel tab-panel" hidden>
+      <h2>Settings</h2>
+      <dl class="settings">
+        <div><dt>Environment</dt><dd id="setting-environment">host-preview</dd></div>
+        <div><dt>Hardware verified</dt><dd id="setting-hardware">no</dd></div>
+        <div><dt>Manager mode</dt><dd id="setting-mode">idle</dd></div>
+        <div><dt>USB devices</dt><dd id="setting-usb">Loading...</dd></div>
+      </dl>
+      <h3>Backups</h3>
+      <p class="note">Backups write a ZIP. Local copies prune with keep last. FTP uses the values below. Google Drive stages the ZIP, then this browser uploads it.</p>
+      <form id="backup-form" class="job-form">
+        <label for="backup-keep">Keep last local or USB ZIPs</label>
+        <input id="backup-keep" type="number" min="1" value="8">
+        <label for="backup-ftp-host">FTP host</label>
+        <input id="backup-ftp-host">
+        <label for="backup-ftp-port">FTP port</label>
+        <input id="backup-ftp-port" type="number" value="21">
+        <label for="backup-ftp-user">FTP user</label>
+        <input id="backup-ftp-user">
+        <label for="backup-ftp-pass">FTP password</label>
+        <input id="backup-ftp-pass" type="password">
+        <label for="backup-ftp-path">FTP remote path</label>
+        <input id="backup-ftp-path">
+        <label for="backup-drive-folder">Google Drive folder ID</label>
+        <input id="backup-drive-folder">
+        <label for="backup-drive-token">Google Drive access token</label>
+        <input id="backup-drive-token" type="password">
+        <button type="submit">Save backup settings</button>
+      </form>
+      <div class="actions">
+        <button type="button" id="backup-local">Backup selected save locally</button>
+        <button type="button" id="backup-usb">Backup selected save to USB</button>
+        <button type="button" id="backup-ftp">Backup selected save to FTP</button>
+        <button type="button" id="backup-drive">Backup selected save for Google Drive</button>
+        <button type="button" id="backup-title">Backup whole selected title locally</button>
+      </div>
+      <p id="backup-status" class="note"></p>
+      <h3>Idle API help</h3>
+      <p class="note">Local-only is the default. Opt in only when you want this idle manager to claim API jobs. Loopback HTTP is for the local broker. A remote broker URL must be HTTPS. Local save jobs stay first.</p>
+      <form id="api-help-form">
+        <label for="broker-url">Broker URL</label>
+        <input id="broker-url" placeholder="https://api.vty.dev">
+        <label for="enroll-token">Broker enroll token</label>
+        <input id="enroll-token" type="password" autocomplete="off" placeholder="needed for a remote broker">
+        <label class="check"><input id="api-help-enabled" type="checkbox"> Help the API while idle</label>
+        <button type="submit">Save API help</button>
+      </form>
+      <p id="api-help-status" class="note"></p>
+    </section>
+  </section>
+
+  <script src="/app.js"></script>
+</body>
+</html>

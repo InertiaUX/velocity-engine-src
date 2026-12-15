@@ -1,0 +1,81 @@
+:root {
+  color-scheme: dark;
+  --bg: #050505;
+  --panel: #161616;
+  --line: #3a3a3a;
+  --text: #f4f4f4;
+  --muted: #b5b5b5;
+  --accent: #8ec8ff;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-size: 28px;
+  line-height: 1.35;
+}
+
+header, main {
+  width: min(1400px, calc(100% - 80px));
+  margin: 0 auto;
+}
+
+header { padding-top: 48px; }
+
+.eyebrow, .status, .hint, .note, .meta {
+  color: var(--muted);
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--accent);
+  letter-spacing: 0.04em;
+}
+
+h1 {
+  margin: 8px 0;
+  font-size: 56px;
+}
+
+.status, .hint, .note { margin: 8px 0 0; }
+
+main { padding: 28px 0 64px; }
+
+.stack {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+button {
+  width: 100%;
+  min-height: 88px;
+  padding: 18px 24px;
+  border: 3px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button:focus,
+button:focus-visible {
+  border-color: var(--accent);
+  outline: 4px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.meta {
+  display: block;
+  margin-top: 6px;
+  font-size: 22px;
+}
+
+.danger { border-color: #8a4a4a; }

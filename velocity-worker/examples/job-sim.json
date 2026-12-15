@@ -1,0 +1,16 @@
+{
+  "platform": "sim",
+  "operation": "inspect",
+  "inputs": [
+    {
+      "id": "save-1",
+      "uri": "file:///absolute/path/to/save/PARAM.SFO",
+      "local_path": "/absolute/path/to/save/PARAM.SFO",
+      "media_type": "application/x-playstation-sfo"
+    }
+  ],
+  "options": {
+    "detail": "basic"
+  },
+  "timeout_seconds": 120
+}

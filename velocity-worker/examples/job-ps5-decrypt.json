@@ -1,0 +1,15 @@
+{
+  "job_id": "ps5-decrypt",
+  "contract_version": "1.0.0",
+  "platform": "ps5",
+  "operation": "decrypt",
+  "inputs": [
+    {
+      "id": "save-1",
+      "local_path": "/absolute/path/to/save-or-image",
+      "media_type": "application/octet-stream"
+    }
+  ],
+  "options": {},
+  "timeout_seconds": 120
+}

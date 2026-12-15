@@ -1,0 +1,17 @@
+{
+  "job_id": "ps5-reregion",
+  "contract_version": "1.0.0",
+  "platform": "ps5",
+  "operation": "reregion",
+  "inputs": [
+    {
+      "id": "save-1",
+      "local_path": "/absolute/path/to/decrypted/save",
+      "media_type": "inode/directory"
+    }
+  ],
+  "options": {
+    "title_id": "PPSA99999"
+  },
+  "timeout_seconds": 120
+}
