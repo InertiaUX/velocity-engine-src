@@ -909,6 +909,26 @@ int vsm_app_handle(vsm_app *app, const vsm_request *req, vsm_response *res) {
                 }
                 return 0;
             }
+            if (strcmp(slash, "/archive") == 0) {
+                char dir[512];
+                char zip_path[512];
+                if (!method_is(req, "GET")) {
+                    set_error(res, VSM_METHOD_NOT_ALLOWED, "GET is required.");
+                    return 0;
+                }
+                pthread_mutex_lock(&app->mu);
+                if (snprintf(dir, sizeof(dir), "%s/downloads", app->adapter->work_root) >= (int)sizeof(dir) ||
+                    vsm_ensure_dir(dir) != 0 ||
+                    snprintf(zip_path, sizeof(zip_path), "%s/%s.zip", dir, id) >= (int)sizeof(zip_path) ||
+                    vsm_backup_write_archive(app, id, zip_path) != 0) {
+                    pthread_mutex_unlock(&app->mu);
+                    set_error(res, VSM_IO_ERROR, "Save archive could not be written.");
+                    return 0;
+                }
+                pthread_mutex_unlock(&app->mu);
+                set_file(res, zip_path, "application/zip");
+                return 0;
+            }
             if (strcmp(slash, "/files") == 0) {
                 char body[VSM_MAX_RESPONSE];
                 if (!method_is(req, "GET")) {

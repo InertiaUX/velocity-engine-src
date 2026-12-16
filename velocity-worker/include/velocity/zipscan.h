@@ -12,6 +12,9 @@ typedef struct {
     char name[V_ZIP_NAME_MAX];
     uint32_t compressed_size;
     uint32_t uncompressed_size;
+    uint32_t local_offset;
+    uint16_t method;
+    uint16_t flags;
     int unsafe;
 } v_zip_member;
 
@@ -26,5 +29,8 @@ typedef struct {
 
 /* Bounded ZIP central-directory scan. Does not extract or decompress. */
 v_error v_zip_scan_file(const char *path, v_zip_scan *out);
+
+/* Unpack a stored (uncompressed) ZIP into dst_dir. Rejects compressed members. */
+v_error v_zip_extract_stored(const char *zip_path, const char *dst_dir);
 
 #endif

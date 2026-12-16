@@ -148,6 +148,10 @@ Save records include detected `title_id`, `account_id`, `container_kind`, and `h
 
 `{id}` must match `[A-Za-z0-9_-]+`. Path traversal is rejected with `INVALID_REQUEST`. Detail includes the same detected identity fields.
 
+### `GET /v1/saves/{id}/archive`
+
+Downloads the save as a ZIP. A single encrypted image is stored as that file, with a PS4 `.bin` key when one is present. A save directory is stored as its files.
+
 ### `GET /v1/saves/{id}/files`
 
 Lists files in the open save tree. Encrypted images that are not yet decrypted return `needs_decrypt: true`.

@@ -197,12 +197,58 @@ static void test_validate_zipslip(void) {
     rmdir(dir);
 }
 
+static void test_extract_stored_zip(void) {
+    char dir[] = "/tmp/velocity-test-val-unzip-XXXXXX";
+    char path[V_PATH_MAX];
+    char out_dir[V_PATH_MAX];
+    char sfo_path[V_PATH_MAX];
+    uint8_t buf[512];
+    size_t n;
+    FILE *f;
+    char got[8];
+    v_error err;
+    if (!mkdtemp(dir)) { CHECK(0, "temp dir"); return; }
+    snprintf(path, sizeof(path), "%s/save.zip", dir);
+    snprintf(out_dir, sizeof(out_dir), "%s/tree", dir);
+    n = make_zip(buf, sizeof(buf), "sce_sys/param.sfo", "sfo");
+    f = fopen(path, "wb");
+    if (f) { fwrite(buf, 1, n, f); fclose(f); }
+    err = v_zip_extract_stored(path, out_dir);
+    CHECK(err.code == VERR_OK, "stored zip extracted");
+    snprintf(sfo_path, sizeof(sfo_path), "%s/sce_sys/param.sfo", out_dir);
+    f = fopen(sfo_path, "rb");
+    CHECK(f != NULL, "extracted param.sfo exists");
+    if (f) {
+        CHECK(fread(got, 1, 3, f) == 3 && memcmp(got, "sfo", 3) == 0, "extracted param.sfo bytes");
+        fclose(f);
+    }
+    n = make_zip(buf, sizeof(buf), "sce_sys/param.sfo", "sfo");
+    if (n > 62) {
+        buf[8] = 8;
+        buf[60] = 8;
+    }
+    f = fopen(path, "wb");
+    if (f) { fwrite(buf, 1, n, f); fclose(f); }
+    err = v_zip_extract_stored(path, out_dir);
+    CHECK(err.code != VERR_OK, "compressed zip is refused");
+    unlink(sfo_path);
+    {
+        char sce[V_PATH_MAX];
+        snprintf(sce, sizeof(sce), "%s/sce_sys", out_dir);
+        rmdir(sce);
+    }
+    rmdir(out_dir);
+    unlink(path);
+    rmdir(dir);
+}
+
 int main(void) {
     printf("Running validate tests...\n");
     test_validate_sfo();
     test_validate_bad_sfo();
     test_validate_zip();
     test_validate_zipslip();
+    test_extract_stored_zip();
     printf("validate: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(velocity_savemgr VERSION 0.3.0 LANGUAGES C)
+project(velocity_savemgr VERSION 0.4.3 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -48,6 +48,7 @@ set(VELOCITY_SAVEMGR_SOURCES
   src/jobs.c
   src/api_help.c
   src/http_client.c
+  src/update_notice.c
   src/console.c
   src/discovery.c
   src/key_helper.c

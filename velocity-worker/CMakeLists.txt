@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(velocity_worker VERSION 0.4.0 LANGUAGES C)
+project(velocity_worker VERSION 0.4.3 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -109,6 +109,7 @@ if(VELOCITY_PS5_BUILD)
     ${VELOCITY_SAVEMGR_ROOT}/src/jobs.c
     ${VELOCITY_SAVEMGR_ROOT}/src/api_help.c
     ${VELOCITY_SAVEMGR_ROOT}/src/http_client.c
+    ${VELOCITY_SAVEMGR_ROOT}/src/update_notice.c
     ${VELOCITY_SAVEMGR_ROOT}/src/tls_bearssl.c
     ${VELOCITY_SAVEMGR_ROOT}/src/tls_roots.c
     ${VELOCITY_SAVEMGR_ROOT}/src/console.c
@@ -131,7 +132,7 @@ if(VELOCITY_PS5_BUILD)
   target_compile_definitions(velocity_savemgr_ps5 PUBLIC
     VELOCITY_PLATFORM_PS5_BUILD=1
     VSM_HAVE_BEARSSL=1
-    VELOCITY_SAVEMGR_VERSION="0.3.0"
+    VELOCITY_SAVEMGR_VERSION="0.4.3"
     VELOCITY_SAVEMGR_BUILD_ID="${VELOCITY_SAVEMGR_BUILD_ID}"
     VELOCITY_SAVEMGR_DEFAULT_HTTP_PORT=${VELOCITY_PS5_HTTP_PORT}u)
 

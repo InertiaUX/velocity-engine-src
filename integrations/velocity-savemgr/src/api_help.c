@@ -1,4 +1,5 @@
 #include "velocity_savemgr/api_help.h"
+#include "velocity_savemgr/backup.h"
 #include "velocity_savemgr/console.h"
 #include "velocity_savemgr/http_client.h"
 #include "velocity_savemgr/json.h"
@@ -302,27 +303,84 @@ static int prepare_claimed_job(vsm_api_help *help, const char *job_id, const cha
         vsm_json_free(root);
         return -1;
     }
-    snprintf(job_json + used, job_json_sz - used, "]}");
+    {
+        vsm_json *options = vsm_json_get(root, "options");
+        const char *account = options ? vsm_json_string(vsm_json_get(options, "account_id")) : NULL;
+        const char *title = options ? vsm_json_string(vsm_json_get(options, "title_id")) : NULL;
+        char account_esc[160];
+        char title_esc[80];
+        account_esc[0] = '\0';
+        title_esc[0] = '\0';
+        if (account && account[0]) {
+            vsm_json_escape(account, account_esc, sizeof(account_esc));
+        }
+        if (title && title[0]) {
+            vsm_json_escape(title, title_esc, sizeof(title_esc));
+        }
+        if (account_esc[0] || title_esc[0]) {
+            int n = snprintf(job_json + used, job_json_sz - used,
+                             "],\"options\":{\"account_id\":\"%s\",\"title_id\":\"%s\"}}", account_esc, title_esc);
+            if (n < 0 || (size_t)n >= job_json_sz - used) {
+                vsm_json_free(root);
+                return -1;
+            }
+        } else {
+            snprintf(job_json + used, job_json_sz - used, "]}");
+        }
+    }
     vsm_json_free(root);
     return used_artifacts ? 1 : 0;
 }
 
-static void upload_result_outputs(vsm_api_help *help, const char *job_id, const char *result_json) {
+static void json_escape_short(const char *in, char *out, size_t out_sz) {
+    size_t used = 0;
+    if (!out || out_sz == 0) {
+        return;
+    }
+    while (in && *in && used + 2 < out_sz) {
+        unsigned char ch = (unsigned char)*in++;
+        if (ch < 0x20) {
+            continue;
+        }
+        if ((ch == '"' || ch == '\\') && used + 3 >= out_sz) {
+            break;
+        }
+        if (ch == '"' || ch == '\\') {
+            out[used++] = '\\';
+        }
+        out[used++] = (char)ch;
+    }
+    out[used] = '\0';
+}
+
+static int upload_failed(vsm_api_help *help, const char *id, const char *why, int status) {
+    if (status > 0) {
+        snprintf(help->last_error, sizeof(help->last_error), "%s %s (%d)", id && id[0] ? id : "output", why, status);
+    } else {
+        snprintf(help->last_error, sizeof(help->last_error), "%s %s", id && id[0] ? id : "output", why);
+    }
+    return -1;
+}
+
+static int upload_result_outputs(vsm_api_help *help, const char *job_id, const char *result_json) {
     vsm_json *root;
     vsm_json *outputs;
     char err[80];
     size_t i;
+    int rc = 0;
     if (!result_json || !strstr(result_json, "\"outputs\"")) {
-        return;
+        return 0;
     }
     root = vsm_json_parse(result_json, strlen(result_json), err, sizeof(err));
     if (!root) {
-        return;
+        snprintf(help->last_error, sizeof(help->last_error), "save result could not be read");
+        return -1;
     }
     outputs = vsm_json_get(root, "outputs");
     if (!outputs || outputs->type != VSM_JSON_ARRAY) {
         vsm_json_free(root);
-        return;
+        snprintf(help->last_error, sizeof(help->last_error), "save result could not be read");
+        return -1;
     }
     for (i = 0; i < outputs->as.array.count; i++) {
         vsm_json *item = outputs->as.array.items[i];
@@ -330,15 +388,38 @@ static void upload_result_outputs(vsm_api_help *help, const char *job_id, const 
         const char *id = vsm_json_string(vsm_json_get(item, "id"));
         char url[448];
         char body[256];
+        struct stat st;
         int status = 0;
-        if (!local_path || !local_path[0]) {
-            continue;
+        const char *name = id && id[0] ? id : "output";
+        if (!local_path || !local_path[0] || stat(local_path, &st) != 0) {
+            rc = upload_failed(help, name, "was missing on the console", 0);
+            break;
         }
         snprintf(url, sizeof(url), "%s/v1/workers/jobs/%s/artifacts", help->broker_url, job_id);
-        (void)vsm_http_upload(url, help->device_token, id && id[0] ? id : "output", local_path, body, sizeof(body),
-                              &status);
+        if (S_ISDIR(st.st_mode)) {
+            char zip_path[768];
+            int wrote = snprintf(zip_path, sizeof(zip_path), "%s.zip", local_path);
+            if (wrote < 0 || (size_t)wrote >= sizeof(zip_path) || vsm_zip_directory(local_path, zip_path) != 0) {
+                rc = upload_failed(help, name, "could not be packed", 0);
+                break;
+            }
+            if (vsm_http_upload(url, help->device_token, name, zip_path, body, sizeof(body), &status) != 0 ||
+                status != 200) {
+                unlink(zip_path);
+                rc = upload_failed(help, name, "upload failed", status);
+                break;
+            }
+            unlink(zip_path);
+            continue;
+        }
+        if (vsm_http_upload(url, help->device_token, name, local_path, body, sizeof(body), &status) != 0 ||
+            status != 200) {
+            rc = upload_failed(help, name, "upload failed", status);
+            break;
+        }
     }
     vsm_json_free(root);
+    return rc;
 }
 
 int vsm_api_help_claim_prepare(vsm_api_help *help, char *job_json, size_t job_json_sz, char *job_id, size_t job_id_sz,
@@ -413,8 +494,19 @@ int vsm_api_help_finish(vsm_api_help *help, const char *job_id, const char *resu
     if (!help || !job_id || !result_json) {
         return -1;
     }
-    if (used_artifacts) {
-        upload_result_outputs(help, job_id, result_json);
+    if (used_artifacts && upload_result_outputs(help, job_id, result_json) != 0) {
+        char escaped[180];
+        char failed[512];
+        json_escape_short(help->last_error[0] ? help->last_error : "save result upload failed", escaped, sizeof(escaped));
+        snprintf(failed, sizeof(failed),
+                 "{\"job_id\":\"%s\",\"state\":\"failed\",\"error\":{\"message\":\"%s\"}}", job_id, escaped);
+        snprintf(result_url, sizeof(result_url), "%s/v1/workers/jobs/%s/result", help->broker_url, job_id);
+        if (vsm_http_json_request(result_url, "POST", help->device_token, failed, body, sizeof(body), &status) != 0 ||
+            status != 200) {
+            snprintf(help->last_error, sizeof(help->last_error), "Broker result post failed.");
+            return -1;
+        }
+        return 0;
     }
     snprintf(result_url, sizeof(result_url), "%s/v1/workers/jobs/%s/result", help->broker_url, job_id);
     if (vsm_http_json_request(result_url, "POST", help->device_token, result_json, body, sizeof(body), &status) != 0 ||

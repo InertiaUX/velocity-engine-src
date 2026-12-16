@@ -6,6 +6,7 @@
 #include "velocity/fsutil.h"
 #include "velocity/log.h"
 #include "velocity/ps5_image.h"
+#include "velocity/zipscan.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,11 +78,22 @@ static int find_sfo(const char *root, char *out, size_t out_sz, int depth) {
     if (!root || !out || depth > TRANSFORM_MAX_DEPTH) return -1;
     if (path_is_reg(root)) {
         const char *base = strrchr(root, '/');
+        uint8_t head[4];
+        FILE *file;
         base = base ? base + 1 : root;
         if (strcasecmp(base, "PARAM.SFO") == 0) {
             snprintf(out, out_sz, "%s", root);
             return 0;
         }
+        /* An uploaded save can land as one SFO file under the input name. */
+        file = fopen(root, "rb");
+        if (!file) return -1;
+        if (fread(head, 1, 4, file) == 4 && memcmp(head, "\x00PSF", 4) == 0) {
+            fclose(file);
+            snprintf(out, out_sz, "%s", root);
+            return 0;
+        }
+        fclose(file);
         return -1;
     }
     DIR *d = opendir(root);
@@ -246,6 +258,17 @@ static v_error materialize_save_tree(v_job *job, const char *src, const char *ds
     }
     if (kind == V_CONTAINER_SFO) {
         return copy_into(src, dst);
+    }
+    if (kind == V_CONTAINER_ZIP) {
+        v_zip_scan scan;
+        err = v_zip_scan_file(src, &scan);
+        if (err.code != VERR_OK) return err;
+        if (scan.unsafe_member || scan.truncated || !scan.has_param_sfo) {
+            v_error_set(&err, VERR_VALIDATION_FAILED,
+                        "input is not a save tree or save image", src);
+            return err;
+        }
+        return v_zip_extract_stored(src, dst);
     }
     if (kind == V_CONTAINER_PS4_IMAGE || kind == V_CONTAINER_PS5_IMAGE) {
         if (!v_savedata_available()) {

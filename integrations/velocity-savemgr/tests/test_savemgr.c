@@ -1,4 +1,5 @@
 #include "velocity_savemgr/adapter.h"
+#include "velocity_savemgr/backup.h"
 #include "velocity_savemgr/api_help.h"
 #include "velocity_savemgr/app.h"
 #include "velocity_savemgr/discovery.h"
@@ -6,7 +7,9 @@
 #include "velocity_savemgr/http.h"
 #include "velocity_savemgr/identity.h"
 #include "velocity_savemgr/json.h"
+#include "velocity_savemgr/http_client.h"
 #include "velocity_savemgr/path.h"
+#include "velocity_savemgr/update_notice.h"
 #include "velocity_savemgr/version.h"
 
 #include "velocity_savemgr/console.h"
@@ -19,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -137,6 +141,77 @@ static int http_exchange(unsigned port, const char *request, size_t request_len,
     return got > 0 ? 0 : -1;
 }
 
+typedef struct {
+    unsigned port;
+    int listen_fd;
+    volatile int ready;
+    char got[2048];
+} agent_capture;
+
+static void *agent_server(void *arg) {
+    agent_capture *job = (agent_capture *)arg;
+    struct sockaddr_in addr;
+    int yes = 1;
+    int client;
+    size_t got = 0;
+    const char *body = "{\"tag_name\":\"v9.9.9\"}";
+    char response[256];
+    int response_len;
+    job->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (job->listen_fd < 0) {
+        job->ready = -1;
+        return NULL;
+    }
+    setsockopt(job->listen_fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(0);
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    if (bind(job->listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(job->listen_fd, 1) != 0) {
+        close(job->listen_fd);
+        job->listen_fd = -1;
+        job->ready = -1;
+        return NULL;
+    }
+    {
+        struct sockaddr_in bound;
+        socklen_t bound_len = sizeof(bound);
+        if (getsockname(job->listen_fd, (struct sockaddr *)&bound, &bound_len) != 0) {
+            close(job->listen_fd);
+            job->listen_fd = -1;
+            job->ready = -1;
+            return NULL;
+        }
+        job->port = ntohs(bound.sin_port);
+    }
+    job->ready = 1;
+    client = accept(job->listen_fd, NULL, NULL);
+    if (client >= 0) {
+        while (got + 1 < sizeof(job->got)) {
+            ssize_t n = recv(client, job->got + got, sizeof(job->got) - 1 - got, 0);
+            if (n <= 0) {
+                break;
+            }
+            got += (size_t)n;
+            job->got[got] = '\0';
+            if (strstr(job->got, "\r\n\r\n")) {
+                break;
+            }
+        }
+        job->got[got] = '\0';
+        response_len = snprintf(response, sizeof(response),
+                                "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s", strlen(body),
+                                body);
+        if (response_len > 0) {
+            (void)send(client, response, (size_t)response_len, 0);
+        }
+        close(client);
+    }
+    close(job->listen_fd);
+    job->listen_fd = -1;
+    return NULL;
+}
+
 static unsigned pick_port(void) {
     unsigned port;
     for (port = 18991; port < 19020; port++) {
@@ -174,7 +249,47 @@ static size_t read_fixture(const char *rel, unsigned char *out, size_t out_sz) {
     return n;
 }
 
+static void test_zip_directory(void) {
+    char dir[128];
+    char nested[160];
+    char file[180];
+    char zip[160];
+    char buf[512];
+    FILE *out;
+    size_t n;
+    snprintf(dir, sizeof(dir), "/tmp/velocity-zip-%d", (int)getpid());
+    snprintf(nested, sizeof(nested), "%s/sce_sys", dir);
+    snprintf(file, sizeof(file), "%s/param.sfo", nested);
+    snprintf(zip, sizeof(zip), "%s.zip", dir);
+    unlink(zip);
+    unlink(file);
+    rmdir(nested);
+    rmdir(dir);
+    CHECK(mkdir(dir, 0700) == 0, "zip dir");
+    CHECK(mkdir(nested, 0700) == 0, "zip nested dir");
+    out = fopen(file, "wb");
+    CHECK(out != NULL, "zip source file");
+    if (out) {
+        fwrite("\0PSF", 1, 4, out);
+        fclose(out);
+    }
+    CHECK(vsm_zip_directory(dir, zip) == 0, "directory becomes a zip");
+    out = fopen(zip, "rb");
+    CHECK(out != NULL, "zip opens");
+    if (out) {
+        n = fread(buf, 1, sizeof(buf), out);
+        fclose(out);
+        CHECK(n >= 4 && memcmp(buf, "PK\x03\x04", 4) == 0, "zip starts with a local header");
+        CHECK(n > 9 && memmem(buf, n, "param.sfo", 9) != NULL, "zip keeps the save file name");
+    }
+    unlink(file);
+    rmdir(nested);
+    rmdir(dir);
+    unlink(zip);
+}
+
 int main(void) {
+    test_zip_directory();
     vsm_adapter *adapter = vsm_host_fixture_adapter();
     vsm_adapter *ps5 = vsm_ps5_adapter();
     vsm_app app;
@@ -662,6 +777,13 @@ int main(void) {
     CHECK(res.status == 200, "host local backup accepted");
     CHECK(body_has(&res, "\"ok\":true"), "backup reports ok");
 
+    request_init(&req, "GET", "/v1/saves/sav-ps5-alpha-1/archive");
+    vsm_app_handle(&app, &req, &res);
+    CHECK(res.status == 200, "save archive downloads");
+    CHECK(strcmp(res.content_type, "application/zip") == 0, "save archive is a zip");
+    CHECK(file_has(&res, "PK"), "save archive starts as a zip");
+    CHECK(file_has(&res, "PARAM.SFO"), "save archive includes PARAM.SFO");
+
     request_init(&req, "GET", "/v1/backup/settings");
     vsm_app_handle(&app, &req, &res);
     CHECK(res.status == 200, "backup settings readable");
@@ -890,6 +1012,74 @@ int main(void) {
               "non-Velocity listener bound");
         CHECK(vsm_manager_takeover("127.0.0.1", port) == -1, "takeover leaves another program alone");
         close(fd);
+    }
+
+    {
+        char tag[32];
+        char message[192];
+        char seen_path[] = "/tmp/velocity-update-notice-XXXXXX";
+        int seen_fd = mkstemp(seen_path);
+        const char *sample = "{\"url\":\"https://example.test\",\"tag_name\":\"v0.4.3\",\"name\":\"velocity-engine\"}";
+        CHECK(vsm_update_version_newer("v0.4.3", "0.4.2") == 1, "0.4.2 is older than 0.4.3");
+        CHECK(vsm_update_version_newer("v0.4.3", "v0.4.3") == 0, "equal versions do not notify");
+        CHECK(vsm_update_version_newer("v0.4.2", "0.4.3") == 0, "older remote does not notify");
+        CHECK(vsm_update_version_newer("v0.4.3-rc1", "0.4.2") == 0, "non release tag does not notify");
+        CHECK(vsm_update_tag_from_body(sample, tag, sizeof(tag)) == 0, "tag parsed");
+        CHECK(strcmp(tag, "v0.4.3") == 0, "tag text");
+        CHECK(vsm_update_tag_from_body("{\"name\":\"velocity-engine\"}", tag, sizeof(tag)) != 0,
+              "missing tag does not notify");
+        CHECK(seen_fd >= 0, "seen file created");
+        if (seen_fd >= 0) {
+            close(seen_fd);
+            CHECK(vsm_update_notice_decide(sample, 200, "0.4.2", seen_path, message, sizeof(message)) == 1,
+                  "newer tag asks for a toast");
+            CHECK(strcmp(message, "Velocity 0.4.3 is available. Send the new payload to the loader.") == 0,
+                  "toast text");
+            CHECK(vsm_update_remember_tag(seen_path, "v0.4.3") == 0, "remember tag");
+            CHECK(vsm_update_tag_seen(seen_path, "v0.4.3") == 1, "seen tag recorded");
+            CHECK(vsm_update_notice_decide(sample, 200, "0.4.2", seen_path, message, sizeof(message)) == 0,
+                  "seen tag suppresses a second toast");
+            unlink(seen_path);
+        }
+    }
+
+    {
+        agent_capture capture;
+        pthread_t thread;
+        char url[64];
+        char body[256];
+        char tag[32];
+        int status = 0;
+        int spins = 0;
+        memset(&capture, 0, sizeof(capture));
+        capture.listen_fd = -1;
+        CHECK(pthread_create(&thread, NULL, agent_server, &capture) == 0, "user agent server started");
+        while (capture.ready == 0 && spins < 50) {
+            usleep(20000);
+            spins++;
+        }
+        CHECK(capture.ready == 1 && capture.port != 0, "user agent server listening");
+        snprintf(url, sizeof(url), "http://127.0.0.1:%u/latest", capture.port);
+        CHECK(vsm_http_json_request(url, "GET", NULL, "", body, sizeof(body), &status) == 0, "local release body read");
+        pthread_join(thread, NULL);
+        CHECK(status == 200, "local release status");
+        CHECK(strstr(capture.got, "User-Agent: velocity-engine/") != NULL, "user agent header sent");
+        CHECK(vsm_update_tag_from_body(body, tag, sizeof(tag)) == 0 && strcmp(tag, "v9.9.9") == 0,
+              "local release tag read");
+    }
+
+    {
+        char body[8192];
+        char tag[32];
+        int status = 0;
+        if (vsm_http_json_request(VSM_UPDATE_NOTICE_URL, "GET", NULL, "", body, sizeof(body), &status) != 0 ||
+            status != 200) {
+            printf("skip live update notice fetch\n");
+        } else {
+            CHECK(vsm_update_tag_from_body(body, tag, sizeof(tag)) == 0, "live release has a tag");
+            CHECK(tag[0] == 'v' && vsm_update_version_newer(tag, "0.0.0") == 1, "live tag is vX.Y.Z");
+            CHECK(vsm_update_version_newer(tag, tag) == 0, "live tag is not newer than itself");
+        }
     }
 
     if (failures) {

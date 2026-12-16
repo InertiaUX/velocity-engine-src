@@ -136,6 +136,40 @@ button:disabled {
   color: var(--accent);
 }
 
+.save-heading-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.save-heading-row h2 {
+  margin: 0;
+}
+
+.save-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+
+.save-row button {
+  margin-bottom: 0;
+}
+
+.save-row .check {
+  margin-top: 10px;
+}
+
+.save-list button.picked {
+  background: #101820;
+}
+
+.save-list button .muted {
+  color: var(--muted);
+}
+
 .detail, .settings {
   color: var(--text);
 }
@@ -150,7 +184,7 @@ button:disabled {
 
 .error { color: var(--danger); }
 
-.job-form, #api-help-form, #resign-form, #backup-form, #file-edit-form, #import-form {
+.job-form, #api-help-form, #resign-form, #reregion-form, #backup-form, #file-edit-form, #import-form {
   display: grid;
   gap: 8px;
   margin: 12px 0;

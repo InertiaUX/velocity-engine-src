@@ -22,19 +22,14 @@
 
   <section id="workspace" hidden>
     <nav class="tabs" aria-label="Manager sections">
-      <button type="button" class="tab active" data-tab="browse">Browse</button>
+      <button type="button" class="tab active" data-tab="saves">Saves</button>
       <button type="button" class="tab" data-tab="accounts">Accounts</button>
-      <button type="button" class="tab" data-tab="jobs">Jobs</button>
-      <button type="button" class="tab" data-tab="decrypt">Decrypt</button>
-      <button type="button" class="tab" data-tab="encrypt">Encrypt</button>
-      <button type="button" class="tab" data-tab="resign">Resign</button>
-      <button type="button" class="tab" data-tab="import">Import</button>
       <button type="button" class="tab" data-tab="settings">Settings</button>
     </nav>
 
-    <section id="tab-browse" class="panel tab-panel">
+    <section id="tab-saves" class="panel tab-panel">
       <div id="drop-zone" class="drop-zone" tabindex="0">
-        <p>Drop a save here. Images, PARAM.SFO, folders, and a PS4 .bin key are accepted.</p>
+        <p>Drop a save here. It stays with its game, and you can decrypt, encrypt, resign, or put it on a console user.</p>
         <label class="note" for="drop-files">Or choose files</label>
         <input id="drop-files" type="file" multiple>
       </div>
@@ -51,12 +46,50 @@
       </div>
       <div class="browse-grid">
         <div>
-          <h2>Saves</h2>
-          <ul id="save-list" class="save-list"></ul>
+          <h2>Games</h2>
+          <ul id="game-list" class="save-list"></ul>
         </div>
         <div>
-          <h2>Save detail</h2>
-          <div id="save-detail" class="detail">Select a save to inspect metadata.</div>
+          <div class="save-heading-row">
+            <h2 id="save-heading">Saves</h2>
+            <label class="check" id="select-all-label" hidden>
+              <input id="select-all" type="checkbox"> All in this game
+            </label>
+          </div>
+          <ul id="save-list" class="save-list"></ul>
+          <h2 id="selection-heading">Selected save</h2>
+          <div id="save-detail" class="detail">Choose a game, then a save.</div>
+          <div class="actions" id="save-actions">
+            <button type="button" id="decrypt-run" disabled>Decrypt</button>
+            <button type="button" id="encrypt-run" disabled>Encrypt</button>
+            <button type="button" id="resign-toggle" disabled>Resign</button>
+            <button type="button" id="reregion-toggle" disabled>Reregion</button>
+            <button type="button" id="import-toggle" disabled>Put on console</button>
+            <button type="button" id="download-run" disabled>Download</button>
+          </div>
+          <form id="resign-form" class="job-form" hidden>
+            <label for="resign-user">Console user</label>
+            <select id="resign-user"></select>
+            <label for="resign-username">Or type a PlayStation username or account ID</label>
+            <input id="resign-username">
+            <p id="resign-account-resolved" class="note"></p>
+            <button type="submit" id="resign-run">Resign this save</button>
+          </form>
+          <form id="reregion-form" class="job-form" hidden>
+            <label for="job-title">New title ID</label>
+            <input id="job-title" placeholder="PPSA00000">
+            <button type="submit" id="reregion-run">Reregion this save</button>
+          </form>
+          <form id="import-form" class="job-form" hidden>
+            <label for="import-user">User</label>
+            <select id="import-user"></select>
+            <label class="check"><input id="import-overwrite" type="checkbox"> Overwrite if the save already exists</label>
+            <button type="submit" id="import-run">Put this save on the console</button>
+          </form>
+          <p id="action-result" class="note"></p>
+          <p id="job-error" class="error" hidden></p>
+          <pre id="job-result" class="job-result">No job yet.</pre>
+          <h3>Files and backup</h3>
           <div class="actions">
             <button type="button" id="mount-btn" disabled>Mount</button>
             <button type="button" id="unmount-btn" disabled>Unmount</button>
@@ -64,7 +97,6 @@
             <button type="button" id="backup-btn">Backup</button>
           </div>
           <p id="action-note" class="note"></p>
-          <h3>Files</h3>
           <ul id="file-list" class="save-list"></ul>
           <form id="file-edit-form" class="job-form">
             <label for="file-path">File path in the staged save</label>
@@ -73,7 +105,7 @@
             <input id="file-replace" type="file">
             <button type="submit" id="file-edit-btn">Write staged file</button>
           </form>
-          <p class="note">Edits stay on a staged copy. Original console saves stay untouched until import.</p>
+          <p class="note">Edits stay on a staged copy. Original console saves stay untouched until you put the save on a user.</p>
         </div>
       </div>
     </section>
@@ -83,77 +115,6 @@
       <p class="note">PlayStation users already on this console. Velocity has no accounts of its own.</p>
       <ul id="account-list" class="save-list"></ul>
       <p id="account-note" class="note"></p>
-    </section>
-
-    <section id="tab-jobs" class="panel tab-panel" hidden>
-      <h2>Jobs</h2>
-      <p>Jobs run in this manager process. Original saves stay untouched.</p>
-      <form id="job-form" class="job-form">
-        <label for="job-upload">Upload save</label>
-        <input id="job-upload" type="file">
-        <div id="job-detect" class="detail">Select a save or upload a file to detect headers, PPSA, and account.</div>
-        <label for="job-save">Save</label>
-        <select id="job-save"></select>
-        <label for="job-operation">Operation</label>
-        <select id="job-operation">
-          <option value="inspect">Inspect</option>
-          <option value="validate">Validate</option>
-          <option value="decrypt">Decrypt</option>
-          <option value="encrypt">Encrypt</option>
-          <option value="resign">Resign</option>
-          <option value="reregion">Reregion</option>
-        </select>
-        <label for="job-username">PlayStation username</label>
-        <input id="job-username" placeholder="needed for resign">
-        <p id="job-account-resolved" class="note"></p>
-        <label for="job-title">New title ID</label>
-        <input id="job-title" placeholder="needed for reregion">
-        <button type="submit" id="job-submit">Run job</button>
-      </form>
-      <p id="job-error" class="error" hidden></p>
-      <pre id="job-result" class="job-result">No job yet.</pre>
-      <h3>Recent jobs</h3>
-      <ul id="job-list" class="save-list"></ul>
-    </section>
-
-    <section id="tab-decrypt" class="panel tab-panel" hidden>
-      <h2>Decrypt</h2>
-      <p>Drop a save on Browse, or decrypt the selected save. Encrypted images decrypt on the console. The user does not type a key.</p>
-      <button type="button" id="decrypt-run">Decrypt selected save</button>
-      <p id="decrypt-note" class="note"></p>
-    </section>
-
-    <section id="tab-encrypt" class="panel tab-panel" hidden>
-      <h2>Encrypt</h2>
-      <p>Rebuild a console save image from a decrypted archive.</p>
-      <button type="button" id="encrypt-run">Encrypt selected save</button>
-      <p id="encrypt-note" class="note"></p>
-    </section>
-
-    <section id="tab-resign" class="panel tab-panel" hidden>
-      <h2>Resign</h2>
-      <p>Retarget a save to another local account ID.</p>
-      <form id="resign-form">
-        <label for="resign-user">Console user</label>
-        <select id="resign-user"></select>
-        <label for="resign-username">Or type a PlayStation username or account ID</label>
-        <input id="resign-username">
-        <p id="resign-account-resolved" class="note"></p>
-        <button type="submit" id="resign-run">Resign selected save</button>
-      </form>
-      <p id="resign-note" class="note"></p>
-    </section>
-
-    <section id="tab-import" class="panel tab-panel" hidden>
-      <h2>Import</h2>
-      <p>Install a save onto a chosen user after an overwrite check.</p>
-      <form id="import-form" class="job-form">
-        <label for="import-user">User</label>
-        <select id="import-user"></select>
-        <label class="check"><input id="import-overwrite" type="checkbox"> Overwrite if the save already exists</label>
-        <button type="submit" id="import-run">Import selected save</button>
-      </form>
-      <p id="import-note" class="note"></p>
     </section>
 
     <section id="tab-settings" class="panel tab-panel" hidden>

@@ -210,7 +210,38 @@ static int zip_walk(FILE *zip, zip_entry *entries, size_t *count, size_t max, co
     return 0;
 }
 
-static int package_save(vsm_app *app, const char *save_id, const char *zip_path) {
+int vsm_zip_directory(const char *dir, const char *zip_path) {
+    FILE *zip;
+    zip_entry *entries;
+    size_t count = 0;
+    const size_t max = 256;
+    struct stat st;
+    int rc = -1;
+    if (!dir || !zip_path || lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        return -1;
+    }
+    entries = (zip_entry *)calloc(max, sizeof(*entries));
+    if (!entries) {
+        return -1;
+    }
+    zip = fopen(zip_path, "wb");
+    if (!zip) {
+        free(entries);
+        return -1;
+    }
+    if (zip_walk(zip, entries, &count, max, dir, "", 0) == 0 && count > 0 &&
+        zip_finish(zip, entries, count) == 0) {
+        rc = 0;
+    }
+    fclose(zip);
+    free(entries);
+    if (rc != 0) {
+        unlink(zip_path);
+    }
+    return rc;
+}
+
+int vsm_backup_write_archive(vsm_app *app, const char *save_id, const char *zip_path) {
     FILE *zip;
     zip_entry entries[64];
     size_t count = 0;
@@ -624,7 +655,7 @@ int vsm_backup_run(vsm_app *app, const char *save_id, const char *title_id, cons
         }
         if (vsm_ensure_dir(dest_dir) != 0 ||
             snprintf(zip_path, sizeof(zip_path), "%s/%s.zip", dest_dir, id) >= (int)sizeof(zip_path) ||
-            package_save(app, ids[i], zip_path) != 0) {
+            vsm_backup_write_archive(app, ids[i], zip_path) != 0) {
             snprintf(out, out_sz, "Backup package could not be written.");
             return -1;
         }

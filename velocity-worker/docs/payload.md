@@ -21,6 +21,8 @@ When the ELF starts on a console filesystem it can read, it:
 6. Writes `result.json` under `/data/velocity/out/<job_id>/` and copies the same JSON to `/data/velocity/last-result.json` for one-shot jobs.
 7. Updates `/data/velocity/status.json`. The resident path writes `starting`, then `listening` after the manager binds, or `stopped` if the server exits. It also appends `/data/velocity/manager.log`. A fatal signal appends the signal number to `/data/velocity/crash.log`.
 
+The resident payload checks the public velocity-engine release about 30 seconds after it starts listening, then every 6 hours. When a newer version exists, it shows a PlayStation toast and remembers that version in `/data/velocity/update-notice`. It does not download or install the new payload. That toast is not a hardware-verified save run.
+
 Implemented operations on this path are inspect, validate, decrypt, encrypt, resign, and reregion. Image mount uses the console save filesystem exports compiled into the payload. A payload encrypt job can take a decrypted SARC0006 tree plus its original image and geometry, write account ID `019c2adb75a6f988`, and produce an `8388608`-byte `sdimg`. Hardware success is not claimed until a real console run is recorded.
 
 Inspect reports still set `"console_processing_performed": false` and `"playable_claim": false` until a hardware validation record exists.

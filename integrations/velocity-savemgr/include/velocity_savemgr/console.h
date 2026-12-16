@@ -6,6 +6,7 @@
 int vsm_console_run(void);
 int vsm_detect_lan_ip(char *out, size_t out_sz);
 void vsm_manager_log(const char *line);
+void vsm_console_notify(const char *message);
 void vsm_manager_status(const char *state, const char *detail);
 void vsm_manager_install_crash_handlers(void);
 

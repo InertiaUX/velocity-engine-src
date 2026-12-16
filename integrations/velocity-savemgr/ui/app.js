@@ -1,9 +1,16 @@
+const UPLOADED_GROUP = "__uploaded";
+
 const state = {
   users: [],
   saves: [],
   uploads: [],
+  selectedIds: [],
+  selectionAnchor: "",
   selectedId: "",
   selectedSave: null,
+  selectedGroup: "",
+  busy: false,
+  extra: "",
   capabilities: {},
   driveToken: "",
 };
@@ -16,7 +23,12 @@ const els = {
   accountNote: document.getElementById("account-note"),
   userFilter: document.getElementById("user-filter"),
   platformFilter: document.getElementById("platform-filter"),
+  gameList: document.getElementById("game-list"),
+  saveHeading: document.getElementById("save-heading"),
+  selectAll: document.getElementById("select-all"),
+  selectAllLabel: document.getElementById("select-all-label"),
   saveList: document.getElementById("save-list"),
+  selectionHeading: document.getElementById("selection-heading"),
   saveDetail: document.getElementById("save-detail"),
   fileList: document.getElementById("file-list"),
   filePath: document.getElementById("file-path"),
@@ -31,37 +43,31 @@ const els = {
   usbExportBtn: document.getElementById("usb-export-btn"),
   backupBtn: document.getElementById("backup-btn"),
   actionNote: document.getElementById("action-note"),
+  actionResult: document.getElementById("action-result"),
+  resignToggle: document.getElementById("resign-toggle"),
+  reregionToggle: document.getElementById("reregion-toggle"),
+  importToggle: document.getElementById("import-toggle"),
+  reregionForm: document.getElementById("reregion-form"),
+  reregionRun: document.getElementById("reregion-run"),
   settingEnvironment: document.getElementById("setting-environment"),
   settingHardware: document.getElementById("setting-hardware"),
   settingMode: document.getElementById("setting-mode"),
   settingUsb: document.getElementById("setting-usb"),
-  jobForm: document.getElementById("job-form"),
-  jobUpload: document.getElementById("job-upload"),
-  jobDetect: document.getElementById("job-detect"),
-  jobSave: document.getElementById("job-save"),
-  jobOperation: document.getElementById("job-operation"),
-  jobUsername: document.getElementById("job-username"),
-  jobAccountResolved: document.getElementById("job-account-resolved"),
   jobTitle: document.getElementById("job-title"),
-  jobSubmit: document.getElementById("job-submit"),
   jobError: document.getElementById("job-error"),
   jobResult: document.getElementById("job-result"),
-  jobList: document.getElementById("job-list"),
   decryptRun: document.getElementById("decrypt-run"),
   encryptRun: document.getElementById("encrypt-run"),
-  decryptNote: document.getElementById("decrypt-note"),
-  encryptNote: document.getElementById("encrypt-note"),
   resignForm: document.getElementById("resign-form"),
   resignUser: document.getElementById("resign-user"),
   resignUsername: document.getElementById("resign-username"),
   resignAccountResolved: document.getElementById("resign-account-resolved"),
   resignRun: document.getElementById("resign-run"),
-  resignNote: document.getElementById("resign-note"),
   importForm: document.getElementById("import-form"),
   importUser: document.getElementById("import-user"),
   importOverwrite: document.getElementById("import-overwrite"),
   importRun: document.getElementById("import-run"),
-  importNote: document.getElementById("import-note"),
+  downloadRun: document.getElementById("download-run"),
   backupForm: document.getElementById("backup-form"),
   backupKeep: document.getElementById("backup-keep"),
   backupFtpHost: document.getElementById("backup-ftp-host"),
@@ -165,63 +171,152 @@ function renderAccounts() {
   }).join("");
 }
 
-function renderDetect(save) {
-  if (!save) {
-    els.jobDetect.textContent = "Select a save or upload a file to detect headers, PPSA, and account.";
-    return;
-  }
-  els.jobDetect.innerHTML = `
-    <p><strong>${escapeHtml(save.title_name || save.filename || "Uploaded save")}</strong></p>
-    <p>Headers: ${escapeHtml(save.container_kind || "unknown")} · ${escapeHtml(save.header_hex || "none")}</p>
-    <p>PPSA / title ID: ${escapeHtml(save.title_id || "not found")}</p>
-    <p>Account ID: ${escapeHtml(save.account_id || "not found")}</p>
-    <p>Save: ${escapeHtml(save.save_name || save.filename || save.id)}</p>
-    <p>ID: ${escapeHtml(save.id)}</p>
-    ${save.detail ? `<p>${escapeHtml(save.detail)}</p>` : ""}
-  `;
+function listedSaves() {
+  return state.saves.concat(state.uploads.filter((item) => !item.companion_key));
 }
 
-function jobSaves() {
-  return state.saves.concat(state.uploads);
+function findListed(id) {
+  return listedSaves().find((save) => save.id === id) || null;
+}
+
+function saveName(save, fallback) {
+  if (!save) return fallback || "";
+  return save.save_name || save.filename || save.id;
+}
+
+function currentGroupItems() {
+  if (!state.selectedGroup) return [];
+  return listedSaves().filter((save) => groupKey(save) === state.selectedGroup);
+}
+
+function pruneSelection() {
+  const known = new Set(listedSaves().map((save) => save.id));
+  state.selectedIds = state.selectedIds.filter((id) => known.has(id));
+  if (state.selectionAnchor && !known.has(state.selectionAnchor)) {
+    state.selectionAnchor = "";
+  }
+  if (!state.selectedId || !known.has(state.selectedId)) {
+    state.selectedId = state.selectedIds[state.selectedIds.length - 1] || "";
+    state.selectedSave = findListed(state.selectedId);
+  }
+}
+
+function groupKey(save) {
+  const id = (save.title_id || "").trim();
+  return id || UPLOADED_GROUP;
+}
+
+function gameGroups(saves) {
+  const map = new Map();
+  saves.forEach((save) => {
+    const key = groupKey(save);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(save);
+  });
+  const groups = Array.from(map.entries()).map(([key, items]) => {
+    const named = items.find((item) => item.title_name && item.title_name !== item.title_id);
+    const title = key === UPLOADED_GROUP
+      ? "Uploaded"
+      : (named && named.title_name) || items[0].title_name || key;
+    return { key, title, titleId: key === UPLOADED_GROUP ? "" : key, items };
+  });
+  groups.sort((a, b) => {
+    if (a.key === UPLOADED_GROUP) return 1;
+    if (b.key === UPLOADED_GROUP) return -1;
+    return a.title.localeCompare(b.title);
+  });
+  return groups;
+}
+
+function showExtra(name) {
+  state.extra = state.extra === name ? "" : name;
+  els.resignForm.hidden = state.extra !== "resign";
+  els.reregionForm.hidden = state.extra !== "reregion";
+  els.importForm.hidden = state.extra !== "import";
+}
+
+function openExtra(name) {
+  state.extra = name;
+  els.resignForm.hidden = name !== "resign";
+  els.reregionForm.hidden = name !== "reregion";
+  els.importForm.hidden = name !== "import";
 }
 
 function renderSaves() {
-  const jobs = jobSaves();
-  const listed = state.saves.concat(state.uploads.filter((item) => !item.companion_key));
-  if (!listed.length) {
-    els.saveList.innerHTML = `<li class="muted">No saves found.</li>`;
+  const listed = listedSaves();
+  const groups = gameGroups(listed);
+  if (state.selectedGroup && !groups.some((group) => group.key === state.selectedGroup)) {
+    state.selectedGroup = "";
+  }
+  if (!groups.length) {
+    els.gameList.innerHTML = `<li class="muted">No games found.</li>`;
   } else {
-    els.saveList.innerHTML = listed.map((save) => {
-      const selected = save.id === state.selectedId ? " active" : "";
-      return `<li><button type="button" class="${selected}" data-id="${save.id}">
-        <strong>${escapeHtml(save.title_name || save.filename || save.id)}</strong><br>
-        ${escapeHtml(save.save_name || "upload")} · ${(save.platform || "unknown").toUpperCase()} · ${escapeHtml(save.title_id || "no title")} · ${formatSize(save.size_bytes)} · ${escapeHtml(save.account_id || save.uid || "")}
+    els.gameList.innerHTML = groups.map((group) => {
+      const selected = group.key === state.selectedGroup ? " active" : "";
+      const count = group.items.length === 1 ? "1 save" : `${group.items.length} saves`;
+      const pickedCount = group.items.filter((item) => state.selectedIds.includes(item.id)).length;
+      const pickedNote = pickedCount ? ` · ${pickedCount} selected` : "";
+      const titleLine = group.titleId
+        ? `${escapeHtml(group.titleId)} · ${count}${pickedNote}`
+        : `${count}${pickedNote}`;
+      return `<li><button type="button" class="${selected}" data-group="${escapeHtml(group.key)}">
+        <strong>${escapeHtml(group.title)}</strong><br>
+        <span class="muted">${titleLine}</span>
       </button></li>`;
     }).join("");
   }
-  if (!jobs.length) {
-    els.jobSave.innerHTML = "";
-    renderDetect(null);
+  const current = groups.find((group) => group.key === state.selectedGroup);
+  if (!current) {
+    els.saveHeading.textContent = "Saves";
+    els.saveList.innerHTML = `<li class="muted">Choose a game.</li>`;
+    syncSelectAll();
+    syncActions();
     return;
   }
-  els.jobSave.innerHTML = jobs.map((save) =>
-    `<option value="${save.id}">${escapeHtml(save.title_name || save.filename || save.id)} / ${escapeHtml(save.save_name || "upload")}</option>`
-  ).join("");
-  if (state.selectedId) {
-    els.jobSave.value = state.selectedId;
-  }
-  const current = jobs.find((save) => save.id === (els.jobSave.value || state.selectedId));
-  if (current) {
-    renderDetect(current);
-  }
+  els.saveHeading.textContent = current.title;
+  els.saveList.innerHTML = current.items.map((save) => {
+    const opened = save.id === state.selectedId ? " active" : "";
+    const picked = state.selectedIds.includes(save.id) && save.id !== state.selectedId ? " picked" : "";
+    const checked = state.selectedIds.includes(save.id) ? " checked" : "";
+    const name = save.save_name || save.filename || "save";
+    return `<li class="save-row">
+      <label class="check"><input type="checkbox" data-check="${save.id}"${checked} aria-label="Include ${escapeHtml(name)}"></label>
+      <button type="button" class="${opened}${picked}" data-id="${save.id}">
+        <strong>${escapeHtml(name)}</strong><br>
+        ${(save.platform || "unknown").toUpperCase()}${save.size_bytes ? ` · ${formatSize(save.size_bytes)}` : ""} · ${escapeHtml(save.account_id || save.uid || "upload")}
+      </button>
+    </li>`;
+  }).join("");
+  syncSelectAll();
+  syncActions();
+}
+
+function syncSelectAll() {
+  const items = currentGroupItems();
+  const selectedHere = items.filter((save) => state.selectedIds.includes(save.id)).length;
+  els.selectAllLabel.hidden = items.length === 0;
+  els.selectAll.checked = items.length > 0 && selectedHere === items.length;
+  els.selectAll.indeterminate = selectedHere > 0 && selectedHere < items.length;
 }
 
 function renderDetail(save) {
+  const count = state.selectedIds.length;
+  els.selectionHeading.textContent = count > 1 ? "Selected saves" : "Selected save";
+  if (!count) {
+    els.saveDetail.textContent = "Choose a game, then a save.";
+    return;
+  }
+  const names = state.selectedIds.map((id) => escapeHtml(saveName(findListed(id), id)));
+  const summary = count === 1
+    ? ""
+    : `<p><strong>${count} saves selected.</strong> The buttons run on each of them. Files stay on the one opened last.</p>
+       <p>${names.join("<br>")}</p>`;
   if (!save) {
-    els.saveDetail.textContent = "Select a save to inspect metadata.";
+    els.saveDetail.innerHTML = summary;
     return;
   }
   els.saveDetail.innerHTML = `
+    ${summary}
     <p><strong>${escapeHtml(save.title_name || save.filename || save.id)}</strong></p>
     <p>Title ID: ${escapeHtml(save.title_id || "not found")}</p>
     <p>Account ID: ${escapeHtml(save.account_id || "not found")}</p>
@@ -235,38 +330,81 @@ function renderDetail(save) {
   `;
 }
 
+function selectionScope(single, many) {
+  const count = state.selectedIds.length;
+  return count > 1 ? many.replace("%n", String(count)) : single;
+}
+
+function syncActions() {
+  const caps = state.capabilities;
+  const count = state.selectedIds.length;
+  const has = count > 0 && !state.busy;
+  els.decryptRun.textContent = count > 1 ? `Decrypt ${count} saves` : "Decrypt";
+  els.encryptRun.textContent = count > 1 ? `Encrypt ${count} saves` : "Encrypt";
+  els.resignToggle.textContent = count > 1 ? `Resign ${count} saves` : "Resign";
+  els.reregionToggle.textContent = count > 1 ? `Reregion ${count} saves` : "Reregion";
+  els.importToggle.textContent = count > 1 ? `Put ${count} on console` : "Put on console";
+  els.downloadRun.textContent = count > 1 ? `Download ${count} saves` : "Download";
+  els.resignRun.textContent = count > 1 ? `Resign ${count} saves` : "Resign this save";
+  els.reregionRun.textContent = count > 1 ? `Reregion ${count} saves` : "Reregion this save";
+  els.importRun.textContent = count > 1 ? `Put ${count} saves on the console` : "Put this save on the console";
+  els.decryptRun.disabled = !has || !caps.decrypt;
+  els.encryptRun.disabled = !has || !caps.encrypt;
+  els.resignToggle.disabled = !has || !caps.resign;
+  els.resignRun.disabled = !has || !caps.resign;
+  els.reregionToggle.disabled = !has || !caps.reregion;
+  els.reregionRun.disabled = !has || !caps.reregion;
+  els.importToggle.disabled = !has || !caps.import;
+  els.importRun.disabled = !has || !caps.import;
+  els.downloadRun.disabled = !has || caps.backup === false;
+  els.decryptRun.title = caps.decrypt
+    ? selectionScope(
+      "Decrypt this save. Encrypted images decrypt on the console.",
+      "Decrypt these %n saves, one after another.",
+    )
+    : "Decrypt is not available on this process.";
+  els.encryptRun.title = caps.encrypt
+    ? selectionScope(
+      "Rebuild a console image from the staged tree.",
+      "Rebuild console images for these %n saves, one after another.",
+    )
+    : "Encrypt is not available on this process.";
+  els.resignToggle.title = caps.resign
+    ? selectionScope(
+      "Rewrite ACCOUNT_ID on a staged copy.",
+      "Rewrite ACCOUNT_ID on these %n staged copies.",
+    )
+    : "Resign is not available on this process.";
+  els.downloadRun.title = caps.backup === false
+    ? "Download is not available on this process."
+    : selectionScope(
+      "Download this save as a ZIP.",
+      "Download these %n saves as ZIP files.",
+    );
+  els.importToggle.title = caps.import
+    ? selectionScope(
+      "Write this save onto a console user.",
+      "Write these %n saves onto a console user.",
+    )
+    : "Putting a save on a user stays off in this host preview.";
+}
+
 function applyCapabilities() {
   const caps = state.capabilities;
-  els.jobSubmit.disabled = !caps.jobs;
-  els.decryptRun.disabled = !caps.decrypt;
-  els.encryptRun.disabled = !caps.encrypt;
-  els.resignRun.disabled = !caps.resign;
   els.mountBtn.disabled = !caps.mount;
   els.unmountBtn.disabled = !caps.mount;
   els.usbExportBtn.disabled = !caps.usb_export;
-  els.importRun.disabled = !caps.import;
   els.tvOpen.disabled = !caps.tv_open;
   els.tvOpen.title = caps.tv_open
     ? "Open the TV page in the console browser."
     : "Show on TV is available on the console manager.";
   els.fileEditBtn.disabled = !caps.edit_files;
-  els.decryptNote.textContent = caps.decrypt
-    ? "Decrypt uses the worker core in this manager. Encrypted images decrypt on the console."
-    : "Decrypt is not available on this process.";
-  els.encryptNote.textContent = caps.encrypt
-    ? "Encrypt rebuilds a console image from the staged tree."
-    : "Host encrypt stays unavailable. Use the console manager for image encrypt.";
-  els.resignNote.textContent = caps.resign
-    ? "Resign looks up the account ID from a PlayStation username, then rewrites ACCOUNT_ID on a staged copy."
-    : "Resign is not available on this process.";
-  els.importNote.textContent = caps.import
-    ? "Import writes into the chosen user after the overwrite check."
-    : "Import stays off in this host preview.";
   els.actionNote.textContent = [
     caps.mount ? "Mount is available on this process." : "Mount stays off in this host preview.",
     caps.usb_export ? "USB export is available." : "USB export stays off until a console USB mount is present.",
     caps.backup ? "Backup can package a ZIP from this process." : "Backup is unavailable.",
   ].join(" ");
+  syncActions();
 }
 
 async function lookupAccount(username) {
@@ -321,25 +459,15 @@ async function loadSaves() {
   const query = params.toString();
   const data = await api(`/v1/saves${query ? `?${query}` : ""}`);
   state.saves = data.saves || [];
-  if (state.selectedId &&
-      !state.saves.some((save) => save.id === state.selectedId) &&
-      !state.uploads.some((save) => save.id === state.selectedId)) {
-    state.selectedId = "";
+  pruneSelection();
+  if (!state.selectedId) {
+    state.selectedSave = null;
     renderDetail(null);
+    els.fileList.innerHTML = "";
+  } else if (state.selectedSave && state.selectedSave.id === state.selectedId) {
+    renderDetail(state.selectedSave);
   }
   renderSaves();
-}
-
-async function loadJobs() {
-  const data = await api("/v1/jobs");
-  const jobs = data.jobs || [];
-  if (!jobs.length) {
-    els.jobList.innerHTML = `<li class="muted">No jobs yet.</li>`;
-    return;
-  }
-  els.jobList.innerHTML = jobs.map((job) =>
-    `<li><button type="button" data-job="${job.job_id}">${job.operation} · ${job.state} · ${job.save_id || "api"}</button></li>`
-  ).join("");
 }
 
 async function refreshManager() {
@@ -366,10 +494,23 @@ async function loadBackupSettings() {
   els.backupDriveFolder.value = settings.drive_folder_id || "";
 }
 
-function jobNote(result, fallback) {
-  const diagnostics = result && result.diagnostics;
-  if (Array.isArray(diagnostics) && diagnostics[0]) {
-    return diagnostics[0];
+async function submitJob(operation, saveId, extra = {}) {
+  const body = {
+    operation,
+    save_id: saveId,
+    username: extra.username || "",
+    account_id: extra.account_id || "",
+    title_id: extra.title_id || "",
+  };
+  return api("/v1/jobs", { method: "POST", body: JSON.stringify(body) });
+}
+
+function resultText(result, fallback) {
+  if (result && Array.isArray(result.diagnostics) && result.diagnostics[0]) {
+    return result.diagnostics[0];
+  }
+  if (result && result.detail) {
+    return result.detail;
   }
   if (result && result.error && result.error.message) {
     return result.error.message;
@@ -377,26 +518,46 @@ function jobNote(result, fallback) {
   return fallback;
 }
 
-async function runJob(operation, extra = {}) {
-  els.jobError.hidden = true;
-  const saveId = extra.save_id || els.jobSave.value || state.selectedId;
-  if (!saveId) {
+async function runOnSelection(runOne) {
+  const ids = state.selectedIds.slice();
+  if (!ids.length) {
     throw new Error("Select a save first.");
   }
-  els.jobResult.textContent = "Running...";
-  const body = {
-    operation,
-    save_id: saveId,
-    username: extra.username || els.jobUsername.value.trim(),
-    account_id: extra.account_id || "",
-    title_id: extra.title_id || els.jobTitle.value.trim(),
-  };
-  const result = await api("/v1/jobs", { method: "POST", body: JSON.stringify(body) });
-  els.jobResult.textContent = JSON.stringify(result, null, 2);
-  await loadJobs();
-  await refreshManager();
-  await loadFiles(saveId);
-  return result;
+  const lines = [];
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    const name = saveName(findListed(id), id);
+    els.actionResult.textContent = ids.length === 1 ? "Running..." : `Running ${i + 1} of ${ids.length}: ${name}`;
+    try {
+      lines.push({ name, ok: true, result: await runOne(id) });
+    } catch (error) {
+      lines.push({ name, ok: false, error: error.message });
+    }
+  }
+  return lines;
+}
+
+function reportBatch(lines, singleFallback, manyFallback) {
+  const failed = lines.filter((line) => !line.ok);
+  if (lines.length === 1) {
+    if (!lines[0].ok) {
+      els.jobResult.textContent = lines[0].error;
+      els.actionResult.textContent = lines[0].error;
+      throw new Error(lines[0].error);
+    }
+    els.jobResult.textContent = JSON.stringify(lines[0].result, null, 2);
+    els.actionResult.textContent = resultText(lines[0].result, singleFallback);
+    return;
+  }
+  els.jobResult.textContent = lines.map((line) =>
+    `${line.name}: ${line.ok ? resultText(line.result, "ok") : line.error}`
+  ).join("\n");
+  if (failed.length) {
+    const message = `${lines.length - failed.length} finished, ${failed.length} failed. ${failed[0].name}: ${failed[0].error}`;
+    els.actionResult.textContent = message;
+    throw new Error(message);
+  }
+  els.actionResult.textContent = manyFallback;
 }
 
 async function uploadFile(file) {
@@ -407,10 +568,6 @@ async function uploadFile(file) {
     throw new Error(data && data.error && data.error.message ? data.error.message : "Upload failed.");
   }
   state.uploads = [data].concat(state.uploads.filter((item) => item.id !== data.id));
-  if (!data.companion_key) {
-    state.selectedId = data.id;
-    state.selectedSave = data;
-  }
   return data;
 }
 
@@ -422,23 +579,32 @@ async function handleDroppedFiles(fileList) {
   els.dropStatus.textContent = "Uploading dropped files...";
   const bins = files.filter((file) => file.name.toLowerCase().endsWith(".bin"));
   const others = files.filter((file) => !file.name.toLowerCase().endsWith(".bin"));
+  const picked = [];
   try {
     for (const file of others) {
       const data = await uploadFile(file);
       els.dropStatus.textContent = data.detail || `Detected ${data.container_kind}.`;
+      if (!data.companion_key) picked.push(data);
     }
     for (const file of bins) {
       const data = await uploadFile(file);
       els.dropStatus.textContent = data.detail || "Companion key stored.";
+      if (!data.companion_key) picked.push(data);
+    }
+    if (picked.length) {
+      state.selectedIds = picked.map((item) => item.id);
+      const last = picked[picked.length - 1];
+      state.selectedId = last.id;
+      state.selectedSave = last;
+      state.selectedGroup = groupKey(last);
+      state.selectionAnchor = last.id;
+      renderDetail(last);
+      await loadFiles(last.id);
     }
     renderSaves();
-    if (state.selectedSave) {
-      renderDetail(state.selectedSave);
-      renderDetect(state.selectedSave);
-      await loadFiles(state.selectedId);
-    }
   } catch (error) {
     els.dropStatus.textContent = error.message;
+    renderSaves();
   }
 }
 
@@ -520,7 +686,6 @@ async function openWorkspace() {
   state.users = users.users || [];
   renderUsers();
   await loadSaves();
-  await loadJobs();
   await refreshManager();
   await loadBackupSettings();
   els.workspace.hidden = false;
@@ -542,53 +707,150 @@ els.platformFilter.addEventListener("change", () => {
   });
 });
 
-els.saveList.addEventListener("click", async (event) => {
-  const button = event.target.closest("button[data-id]");
-  if (!button) return;
-  state.selectedId = button.dataset.id;
-  renderSaves();
-  try {
-    const upload = state.uploads.find((item) => item.id === state.selectedId);
-    const save = upload || await api(`/v1/saves/${state.selectedId}`);
-    state.selectedSave = save;
-    renderDetail(save);
-    renderDetect(save);
-    await loadFiles(state.selectedId);
-  } catch (error) {
-    els.saveDetail.textContent = error.message;
-  }
-});
-
-els.jobSave.addEventListener("change", async () => {
-  const id = els.jobSave.value;
+function selectOnly(id) {
+  state.selectedIds = [id];
+  state.selectionAnchor = id;
   state.selectedId = id;
-  const upload = state.uploads.find((item) => item.id === id);
-  if (upload) {
-    state.selectedSave = upload;
-    renderDetect(upload);
+}
+
+function toggleInSelection(id) {
+  if (state.selectedIds.includes(id)) {
+    state.selectedIds = state.selectedIds.filter((item) => item !== id);
+  } else {
+    state.selectedIds.push(id);
+  }
+  state.selectionAnchor = id;
+  state.selectedId = state.selectedIds.includes(id)
+    ? id
+    : (state.selectedIds[state.selectedIds.length - 1] || "");
+  if (state.selectedId !== id) {
+    state.selectedSave = findListed(state.selectedId);
+  }
+}
+
+function selectRange(id) {
+  const items = currentGroupItems();
+  const ids = items.map((save) => save.id);
+  const anchor = ids.includes(state.selectionAnchor) ? state.selectionAnchor : state.selectedId;
+  const start = ids.indexOf(anchor);
+  const end = ids.indexOf(id);
+  if (start < 0 || end < 0) {
+    selectOnly(id);
     return;
   }
-  try {
-    const save = await api(`/v1/saves/${id}`);
-    state.selectedSave = save;
-    renderDetect(save);
-  } catch (error) {
-    els.jobDetect.textContent = error.message;
+  const from = Math.min(start, end);
+  const to = Math.max(start, end);
+  const range = ids.slice(from, to + 1);
+  const outside = state.selectedIds.filter((existing) => !ids.includes(existing));
+  state.selectedIds = outside.concat(range);
+  state.selectedId = id;
+}
+
+function applyCheck(id, on) {
+  if (on) {
+    if (!state.selectedIds.includes(id)) state.selectedIds.push(id);
+    state.selectionAnchor = id;
+    if (!state.selectedId) state.selectedId = id;
+  } else {
+    state.selectedIds = state.selectedIds.filter((item) => item !== id);
+    if (state.selectionAnchor === id) {
+      state.selectionAnchor = state.selectedIds[state.selectedIds.length - 1] || "";
+    }
+    if (state.selectedId === id) {
+      state.selectedId = state.selectedIds[state.selectedIds.length - 1] || "";
+      state.selectedSave = findListed(state.selectedId);
+    }
   }
+  renderSaves();
+  if (!state.selectedId) {
+    state.selectedSave = null;
+    renderDetail(null);
+    els.fileList.innerHTML = "";
+    return;
+  }
+  if (!state.selectedSave || state.selectedSave.id !== state.selectedId) {
+    openPrimary().catch((error) => {
+      els.saveDetail.textContent = error.message;
+    });
+    return;
+  }
+  renderDetail(state.selectedSave);
+}
+
+async function openPrimary() {
+  renderSaves();
+  if (!state.selectedId) {
+    state.selectedSave = null;
+    renderDetail(null);
+    els.fileList.innerHTML = "";
+    return;
+  }
+  const upload = state.uploads.find((item) => item.id === state.selectedId);
+  const save = upload || await api(`/v1/saves/${state.selectedId}`);
+  state.selectedSave = save;
+  renderDetail(save);
+  renderSaves();
+  await loadFiles(state.selectedId);
+}
+
+els.gameList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-group]");
+  if (!button) return;
+  state.selectedGroup = button.dataset.group;
+  renderSaves();
 });
 
-els.jobUpload.addEventListener("change", async () => {
-  const file = els.jobUpload.files && els.jobUpload.files[0];
-  if (!file) return;
-  els.jobError.hidden = true;
-  try {
-    const data = await uploadFile(file);
-    renderSaves();
-    renderDetect(data);
-  } catch (error) {
-    els.jobError.hidden = false;
-    els.jobError.textContent = error.message;
+els.saveList.addEventListener("change", (event) => {
+  const box = event.target.closest("input[data-check]");
+  if (!box) return;
+  applyCheck(box.dataset.check, box.checked);
+});
+
+els.saveList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-id]");
+  if (!button || event.target.closest("input[data-check]")) return;
+  const id = button.dataset.id;
+  if (event.shiftKey) selectRange(id);
+  else if (event.metaKey || event.ctrlKey) toggleInSelection(id);
+  else selectOnly(id);
+  openPrimary().catch((error) => {
+    els.saveDetail.textContent = error.message;
+  });
+});
+
+els.selectAll.addEventListener("change", () => {
+  const ids = currentGroupItems().map((save) => save.id);
+  if (els.selectAll.checked) {
+    ids.forEach((id) => {
+      if (!state.selectedIds.includes(id)) state.selectedIds.push(id);
+    });
+    if (!state.selectionAnchor && ids[0]) state.selectionAnchor = ids[0];
+    if (!state.selectedId && ids[0]) state.selectedId = ids[0];
+  } else {
+    state.selectedIds = state.selectedIds.filter((id) => !ids.includes(id));
+    if (ids.includes(state.selectionAnchor)) {
+      state.selectionAnchor = state.selectedIds[state.selectedIds.length - 1] || "";
+    }
+    if (ids.includes(state.selectedId)) {
+      state.selectedId = state.selectedIds[state.selectedIds.length - 1] || "";
+      state.selectedSave = findListed(state.selectedId);
+    }
   }
+  if (!state.selectedId) {
+    state.selectedSave = null;
+    renderDetail(null);
+    els.fileList.innerHTML = "";
+    renderSaves();
+    return;
+  }
+  if (!state.selectedSave || state.selectedSave.id !== state.selectedId) {
+    openPrimary().catch((error) => {
+      els.saveDetail.textContent = error.message;
+    });
+    return;
+  }
+  renderSaves();
+  renderDetail(state.selectedSave);
 });
 
 els.dropFiles.addEventListener("change", () => {
@@ -609,12 +871,6 @@ els.dropFiles.addEventListener("change", () => {
 });
 els.dropZone.addEventListener("drop", (event) => {
   handleDroppedFiles(event.dataTransfer.files);
-});
-
-els.jobUsername.addEventListener("change", () => {
-  showResolvedAccount(els.jobUsername.value, els.jobAccountResolved).catch((error) => {
-    els.jobAccountResolved.textContent = error.message;
-  });
 });
 
 function resignTarget() {
@@ -645,7 +901,7 @@ els.accountList.addEventListener("click", (event) => {
   const resign = event.target.closest("button[data-resign]");
   if (browse) {
     els.userFilter.value = browse.dataset.browse;
-    setTab("browse");
+    setTab("saves");
     loadSaves().catch((error) => {
       els.saveList.innerHTML = `<li class="error">${error.message}</li>`;
     });
@@ -654,9 +910,18 @@ els.accountList.addEventListener("click", (event) => {
   if (resign) {
     els.resignUser.value = resign.dataset.resign;
     els.resignUser.dispatchEvent(new Event("change"));
-    setTab("resign");
+    setTab("saves");
+    if (state.selectedIds.length) {
+      openExtra("resign");
+    } else {
+      els.actionResult.textContent = "Choose a save, then Resign.";
+    }
   }
 });
+
+els.resignToggle.addEventListener("click", () => showExtra("resign"));
+els.reregionToggle.addEventListener("click", () => showExtra("reregion"));
+els.importToggle.addEventListener("click", () => showExtra("import"));
 
 els.tvOpen.addEventListener("click", async () => {
   els.accountNote.textContent = "";
@@ -672,87 +937,123 @@ els.tvOpen.addEventListener("click", async () => {
   }
 });
 
-els.jobForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  els.jobSubmit.disabled = true;
-  els.jobResult.textContent = "Running...";
+async function withBatch(work) {
+  state.busy = true;
+  syncActions();
+  els.jobError.hidden = true;
   try {
-    if (els.jobOperation.value === "resign") {
-      const resolved = await showResolvedAccount(els.jobUsername.value, els.jobAccountResolved);
-      await runJob("resign", { username: els.jobUsername.value.trim(), account_id: resolved.account_id });
-      return;
-    }
-    await runJob(els.jobOperation.value);
+    await work();
   } catch (error) {
     els.jobError.hidden = false;
     els.jobError.textContent = error.message;
-    els.jobResult.textContent = error.message;
-  } finally {
-    els.jobSubmit.disabled = !state.capabilities.jobs;
-  }
-});
-
-els.jobList.addEventListener("click", async (event) => {
-  const button = event.target.closest("button[data-job]");
-  if (!button) return;
-  try {
-    const result = await api(`/v1/jobs/${button.dataset.job}/result`);
-    els.jobResult.textContent = JSON.stringify(result, null, 2);
-  } catch (error) {
-    els.jobError.hidden = false;
-    els.jobError.textContent = error.message;
-  }
-});
-
-els.decryptRun.addEventListener("click", async () => {
-  els.decryptRun.disabled = true;
-  els.decryptNote.textContent = "Running...";
-  try {
-    if (state.selectedId) {
-      const data = await api(`/v1/saves/${state.selectedId}/decrypt`, { method: "POST", body: "{}" });
-      els.decryptNote.textContent = data.detail || "Decrypt finished.";
-      await loadFiles(state.selectedId);
-      return;
+    if (!els.actionResult.textContent || els.actionResult.textContent === "Running...") {
+      els.actionResult.textContent = error.message;
     }
-    const result = await runJob("decrypt");
-    els.decryptNote.textContent = jobNote(result, "Decrypt finished.");
-    setTab("jobs");
-  } catch (error) {
-    els.decryptNote.textContent = error.message;
   } finally {
-    els.decryptRun.disabled = !state.capabilities.decrypt;
+    state.busy = false;
+    syncActions();
   }
+}
+
+function archiveName(id) {
+  const raw = saveName(findListed(id), id);
+  const safe = raw.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  const base = safe || "save";
+  return base.toLowerCase().endsWith(".zip") ? base : `${base}.zip`;
+}
+
+async function downloadSave(id) {
+  const response = await fetch(`/v1/saves/${encodeURIComponent(id)}/archive`);
+  if (!response.ok) {
+    let message = "Download failed.";
+    try {
+      const data = await response.json();
+      if (data && data.error && data.error.message) message = data.error.message;
+    } catch (ignored) {
+      message = "Download failed.";
+    }
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  if (!blob.size) {
+    throw new Error("Download was empty.");
+  }
+  const name = archiveName(id);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return { detail: `Downloaded ${name}.` };
+}
+
+els.downloadRun.addEventListener("click", () => {
+  withBatch(async () => {
+    const lines = await runOnSelection((id) => downloadSave(id));
+    reportBatch(lines, "Download finished.", `Downloaded ${lines.length} saves.`);
+  });
 });
 
-els.encryptRun.addEventListener("click", async () => {
-  els.encryptRun.disabled = true;
-  els.encryptNote.textContent = "Running...";
-  try {
-    const result = await runJob("encrypt");
-    els.encryptNote.textContent = jobNote(result, "Encrypt finished. Playability is not claimed.");
-    setTab("jobs");
-  } catch (error) {
-    els.encryptNote.textContent = error.message;
-  } finally {
-    els.encryptRun.disabled = !state.capabilities.encrypt;
-  }
+els.decryptRun.addEventListener("click", () => {
+  withBatch(async () => {
+    const lines = await runOnSelection((id) => api(`/v1/saves/${id}/decrypt`, { method: "POST", body: "{}" }));
+    reportBatch(lines, "Decrypt finished.", `Decrypt finished for ${lines.length} saves.`);
+    await loadFiles(state.selectedId);
+  });
 });
 
-els.resignForm.addEventListener("submit", async (event) => {
+els.encryptRun.addEventListener("click", () => {
+  withBatch(async () => {
+    const lines = await runOnSelection((id) => submitJob("encrypt", id));
+    reportBatch(
+      lines,
+      "Encrypt finished. Playability is not claimed.",
+      `Encrypt finished for ${lines.length} saves. Playability is not claimed.`,
+    );
+    await refreshManager();
+    await loadFiles(state.selectedId);
+  });
+});
+
+els.resignForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  els.resignRun.disabled = true;
-  els.resignNote.textContent = "Running...";
-  try {
+  withBatch(async () => {
     const target = resignTarget();
     const resolved = await showResolvedAccount(target, els.resignAccountResolved);
-    const result = await runJob("resign", { username: target, account_id: resolved.account_id });
-    els.resignNote.textContent = jobNote(result, "Resign finished. Playability is not claimed.");
-    setTab("jobs");
-  } catch (error) {
-    els.resignNote.textContent = error.message;
-  } finally {
-    els.resignRun.disabled = !state.capabilities.resign;
+    const lines = await runOnSelection((id) => submitJob("resign", id, {
+      username: target,
+      account_id: resolved.account_id,
+    }));
+    reportBatch(
+      lines,
+      "Resign finished. Playability is not claimed.",
+      `Resign finished for ${lines.length} saves. Playability is not claimed.`,
+    );
+    await refreshManager();
+    await loadFiles(state.selectedId);
+  });
+});
+
+els.reregionForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const titleId = els.jobTitle.value.trim();
+  if (!titleId) {
+    els.actionResult.textContent = "Enter a title ID.";
+    return;
   }
+  withBatch(async () => {
+    const lines = await runOnSelection((id) => submitJob("reregion", id, { title_id: titleId }));
+    reportBatch(
+      lines,
+      "Reregion finished. Playability is not claimed.",
+      `Reregion finished for ${lines.length} saves. Playability is not claimed.`,
+    );
+    await refreshManager();
+    await loadFiles(state.selectedId);
+  });
 });
 
 els.mountBtn.addEventListener("click", async () => {
@@ -820,21 +1121,17 @@ els.fileEditForm.addEventListener("submit", async (event) => {
   }
 });
 
-els.importForm.addEventListener("submit", async (event) => {
+els.importForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  try {
-    const data = await api("/v1/import", {
+  const uid = els.importUser.value;
+  const overwrite = els.importOverwrite.checked;
+  withBatch(async () => {
+    const lines = await runOnSelection((id) => api("/v1/import", {
       method: "POST",
-      body: JSON.stringify({
-        save_id: state.selectedId,
-        uid: els.importUser.value,
-        overwrite: els.importOverwrite.checked,
-      }),
-    });
-    els.importNote.textContent = data.detail;
-  } catch (error) {
-    els.importNote.textContent = error.message;
-  }
+      body: JSON.stringify({ save_id: id, uid, overwrite }),
+    }));
+    reportBatch(lines, "Save was written to the console user.", `Put ${lines.length} saves on the console.`);
+  });
 });
 
 els.backupForm.addEventListener("submit", async (event) => {

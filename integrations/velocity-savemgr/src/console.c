@@ -5,6 +5,7 @@
 #include "velocity_savemgr/http.h"
 #include "velocity_savemgr/key_helper.h"
 #include "velocity_savemgr/layout.h"
+#include "velocity_savemgr/update_notice.h"
 #include "velocity_savemgr/version.h"
 
 #include <arpa/inet.h>
@@ -68,8 +69,10 @@ typedef struct {
 } vsm_notify_request;
 
 int sceKernelSendNotificationRequest(int unused, vsm_notify_request *req, size_t size, int flags);
+#endif
 
-static void console_notify(const char *message) {
+void vsm_console_notify(const char *message) {
+#ifdef VELOCITY_PLATFORM_PS5_BUILD
     vsm_notify_request req;
     memset(&req, 0, sizeof(req));
     if (message && message[0]) {
@@ -77,12 +80,14 @@ static void console_notify(const char *message) {
         req.message[sizeof(req.message) - 1] = '\0';
     }
     (void)sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
-}
 #else
-static void console_notify(const char *message) {
     (void)message;
-}
 #endif
+}
+
+static void console_notify(const char *message) {
+    vsm_console_notify(message);
+}
 
 static int ensure_dir(const char *path) {
     if (!path || !path[0]) {
@@ -424,6 +429,7 @@ int vsm_console_run(void) {
         return 2;
     }
     pthread_attr_destroy(&attr);
+    vsm_update_notice_start();
     if (vsm_key_helper_start() != 0) {
         vsm_manager_log("key helper listen failed");
     } else {

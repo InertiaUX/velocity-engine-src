@@ -1,4 +1,5 @@
 #include "velocity_savemgr/http_client.h"
+#include "velocity_savemgr/version.h"
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -323,14 +324,16 @@ int vsm_http_json_request(const char *url, const char *method, const char *beare
     }
     if (bearer && bearer[0]) {
         n = snprintf(req, sizeof(req),
-                     "%s %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\n"
+                     "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: velocity-engine/%s\r\n"
+                     "Content-Type: application/json\r\n"
                      "Authorization: Bearer %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
-                     method, path, host, bearer, strlen(body_text), body_text);
+                     method, path, host, VELOCITY_SAVEMGR_VERSION, bearer, strlen(body_text), body_text);
     } else {
         n = snprintf(req, sizeof(req),
-                     "%s %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\n"
+                     "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: velocity-engine/%s\r\n"
+                     "Content-Type: application/json\r\n"
                      "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",
-                     method, path, host, strlen(body_text), body_text);
+                     method, path, host, VELOCITY_SAVEMGR_VERSION, strlen(body_text), body_text);
     }
     if (n < 0 || (size_t)n >= sizeof(req) || conn_write(&conn, req, (size_t)n) != 0) {
         conn_close(&conn);

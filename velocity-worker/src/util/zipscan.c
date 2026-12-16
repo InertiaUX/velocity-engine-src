@@ -1,9 +1,14 @@
 #include "velocity/zipscan.h"
 #include "velocity/artifact.h"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define V_ZIP_EXTRACT_MAX (512ull * 1024ull * 1024ull)
 
 static uint16_t rd16(const uint8_t *p) {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
@@ -146,12 +151,186 @@ v_error v_zip_scan_file(const char *path, v_zip_scan *out) {
         }
         v_zip_member *m = &out->members[out->count++];
         snprintf(m->name, sizeof(m->name), "%s", name);
+        m->flags = rd16(hdr + 8);
+        m->method = rd16(hdr + 10);
         m->compressed_size = rd32(hdr + 20);
         m->uncompressed_size = rd32(hdr + 24);
+        m->local_offset = rd32(hdr + 42);
         m->unsafe = name_is_unsafe(name);
         if (m->unsafe) out->unsafe_member = 1;
         if (basename_is_sfo(name)) out->has_param_sfo = 1;
     }
     fclose(f);
+    return err;
+}
+
+static int component_ok(const char *comp, size_t n) {
+    if (n == 0 || n > 200) return 0;
+    if (n == 1 && comp[0] == '.') return 0;
+    if (n == 2 && comp[0] == '.' && comp[1] == '.') return 0;
+    return 1;
+}
+
+static int append_component(char *path, size_t cap, const char *comp, size_t n) {
+    size_t len = strlen(path);
+    if (!component_ok(comp, n) || len + 1 + n + 1 > cap) return -1;
+    path[len] = '/';
+    memcpy(path + len + 1, comp, n);
+    path[len + 1 + n] = '\0';
+    return 0;
+}
+
+static int make_tree_path(const char *root, const char *rel, int as_dir, char *out, size_t out_sz) {
+    const char *cursor = rel;
+    struct stat st;
+    if (!root || !rel || !out || snprintf(out, out_sz, "%s", root) >= (int)out_sz) return -1;
+    while (*cursor) {
+        const char *slash = strchr(cursor, '/');
+        size_t n = slash ? (size_t)(slash - cursor) : strlen(cursor);
+        int last = slash == NULL || slash[1] == '\0';
+        if (n == 0) {
+            cursor = slash ? slash + 1 : cursor + n;
+            if (!slash) break;
+            continue;
+        }
+        if (append_component(out, out_sz, cursor, n) != 0) return -1;
+        if (lstat(out, &st) == 0) {
+            if (S_ISLNK(st.st_mode)) return -1;
+            if (last && !as_dir) {
+                if (!S_ISREG(st.st_mode)) return -1;
+            } else if (!S_ISDIR(st.st_mode)) {
+                return -1;
+            }
+        } else if (!last || as_dir) {
+            if (mkdir(out, 0700) != 0) return -1;
+        }
+        if (!slash) break;
+        cursor = slash + 1;
+    }
+    return 0;
+}
+
+static int prepare_dest_dir(const char *dst_dir) {
+    struct stat st;
+    if (lstat(dst_dir, &st) == 0) {
+        if (S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) return 0;
+        if (!S_ISREG(st.st_mode) || unlink(dst_dir) != 0) return -1;
+    }
+    return mkdir(dst_dir, 0700) == 0 || errno == EEXIST ? 0 : -1;
+}
+
+v_error v_zip_extract_stored(const char *zip_path, const char *dst_dir) {
+    v_error err;
+    v_zip_scan scan;
+    FILE *zip;
+    long file_size;
+    uint64_t total = 0;
+    size_t i;
+    v_error_clear(&err);
+    if (!zip_path || !dst_dir || !dst_dir[0]) {
+        v_error_set(&err, VERR_INVALID_ARGUMENT, "zip extract requires a zip and a directory", NULL);
+        return err;
+    }
+    err = v_zip_scan_file(zip_path, &scan);
+    if (err.code != VERR_OK) return err;
+    if (scan.unsafe_member) {
+        v_error_set(&err, VERR_VALIDATION_FAILED, "save archive contains an unsafe path", zip_path);
+        return err;
+    }
+    if (scan.truncated || scan.count == 0) {
+        v_error_set(&err, VERR_VALIDATION_FAILED, "save archive could not be listed", zip_path);
+        return err;
+    }
+    for (i = 0; i < scan.count; ++i) {
+        total += scan.members[i].uncompressed_size;
+    }
+    if (total == 0 || total > V_ZIP_EXTRACT_MAX) {
+        v_error_set(&err, VERR_VALIDATION_FAILED, "save archive is empty or too large", zip_path);
+        return err;
+    }
+    if (prepare_dest_dir(dst_dir) != 0) {
+        v_error_set(&err, VERR_IO, "failed to create save directory", dst_dir);
+        return err;
+    }
+    zip = fopen(zip_path, "rb");
+    if (!zip) {
+        v_error_set(&err, VERR_IO, "failed to open save archive", zip_path);
+        return err;
+    }
+    if (fseek(zip, 0, SEEK_END) != 0) {
+        fclose(zip);
+        v_error_set(&err, VERR_IO, "failed to size save archive", zip_path);
+        return err;
+    }
+    file_size = ftell(zip);
+    for (i = 0; i < scan.count; ++i) {
+        v_zip_member *m = &scan.members[i];
+        uint8_t hdr[30];
+        uint16_t name_len;
+        uint16_t extra_len;
+        char dest[V_PATH_MAX];
+        int as_dir;
+        long data_at;
+        uint32_t left;
+        FILE *out;
+        if (m->method != 0 || (m->flags & 0x1u) || (m->flags & 0x8u) ||
+            m->compressed_size != m->uncompressed_size) {
+            fclose(zip);
+            v_error_set(&err, VERR_VALIDATION_FAILED,
+                        "save archive is compressed", zip_path);
+            return err;
+        }
+        as_dir = m->name[0] && m->name[strlen(m->name) - 1] == '/';
+        if ((uint64_t)m->local_offset + 30 > (uint64_t)file_size ||
+            fseek(zip, (long)m->local_offset, SEEK_SET) != 0 ||
+            fread(hdr, 1, 30, zip) != 30 || rd32(hdr) != 0x04034b50u) {
+            fclose(zip);
+            v_error_set(&err, VERR_VALIDATION_FAILED, "save archive local header is invalid", zip_path);
+            return err;
+        }
+        name_len = rd16(hdr + 26);
+        extra_len = rd16(hdr + 28);
+        data_at = (long)m->local_offset + 30 + (long)name_len + (long)extra_len;
+        if (data_at < 0 || (uint64_t)data_at + (uint64_t)m->compressed_size > (uint64_t)file_size) {
+            fclose(zip);
+            v_error_set(&err, VERR_VALIDATION_FAILED, "save archive member is out of range", m->name);
+            return err;
+        }
+        if (make_tree_path(dst_dir, m->name, as_dir, dest, sizeof(dest)) != 0) {
+            fclose(zip);
+            v_error_set(&err, VERR_VALIDATION_FAILED, "save archive path is not safe", m->name);
+            return err;
+        }
+        if (as_dir) continue;
+        if (fseek(zip, data_at, SEEK_SET) != 0) {
+            fclose(zip);
+            v_error_set(&err, VERR_IO, "failed to read save archive member", m->name);
+            return err;
+        }
+        out = fopen(dest, "wb");
+        if (!out) {
+            fclose(zip);
+            v_error_set(&err, VERR_IO, "failed to write save file", dest);
+            return err;
+        }
+        left = m->uncompressed_size;
+        while (left > 0) {
+            uint8_t buf[8192];
+            size_t chunk = left > sizeof(buf) ? sizeof(buf) : (size_t)left;
+            if (fread(buf, 1, chunk, zip) != chunk || fwrite(buf, 1, chunk, out) != chunk) {
+                fclose(out);
+                fclose(zip);
+                v_error_set(&err, VERR_IO, "failed to copy save archive member", m->name);
+                return err;
+            }
+            left -= (uint32_t)chunk;
+        }
+        if (fclose(out) != 0) {
+            fclose(zip);
+            v_error_set(&err, VERR_IO, "failed to finish save file", dest);
+            return err;
+        }
+    }
+    fclose(zip);
     return err;
 }
