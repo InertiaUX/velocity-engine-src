@@ -541,12 +541,28 @@ v_error v_op_encrypt(v_job *job, const v_config *cfg) {
             return err;
         }
         {
-            const char *out_name = image_basename(plan.original_image);
-            if (strcmp(out_name, "PS5IMAGE") == 0) {
-                out_name = plan.geometry.original_image_name[0] ? plan.geometry.original_image_name
-                                                               : "sdimg_velocity";
+            char out_name[128];
+            const char *wanted = plan.geometry.original_image_name[0]
+                                     ? plan.geometry.original_image_name
+                                     : image_basename(plan.original_image);
+            struct stat dest_st;
+            v_ps5_output_image_name(wanted, out_name, sizeof(out_name));
+            if (snprintf(image, sizeof(image), "%s/%s", job->workspace_path, out_name) >=
+                (int)sizeof(image)) {
+                v_error_set(&err, VERR_IO, "encrypt output path is too long", job->workspace_path);
+                return err;
             }
-            snprintf(image, sizeof(image), "%s/%s", job->workspace_path, out_name);
+            /* Desktop API jobs stage the upload as inputs/save, so older
+             * trees can still record original_image_name as save. That name
+             * is the decrypted folder, and copying PS5IMAGE onto it fails. */
+            if (lstat(image, &dest_st) == 0 && S_ISDIR(dest_st.st_mode)) {
+                snprintf(out_name, sizeof(out_name), "%s", "sdimg_velocity");
+                if (snprintf(image, sizeof(image), "%s/%s", job->workspace_path, out_name) >=
+                    (int)sizeof(image)) {
+                    v_error_set(&err, VERR_IO, "encrypt output path is too long", job->workspace_path);
+                    return err;
+                }
+            }
         }
         detail = "console worker rebuilt the original PS5 image from the open tree; playability is not claimed";
     } else {
@@ -589,10 +605,11 @@ static v_error rewrite_identity(v_job *job, const v_config *cfg, const char *ope
     snprintf(tree, sizeof(tree), "%s/save", job->workspace_path);
     if (classify_path(src) == V_CONTAINER_PS5_IMAGE && v_savedata_available()) {
         char image[V_PATH_MAX];
-        const char *base = image_basename(src);
+        char out_name[128];
         const char *detail =
             "staged console rewrite updated the PS5 header; playability is not claimed";
-        if (snprintf(image, sizeof(image), "%s/%s", job->workspace_path, base) >= (int)sizeof(image)) {
+        v_ps5_output_image_name(image_basename(src), out_name, sizeof(out_name));
+        if (snprintf(image, sizeof(image), "%s/%s", job->workspace_path, out_name) >= (int)sizeof(image)) {
             v_error_set(&err, VERR_IO, "rewrite output path is too long", job->workspace_path);
             return err;
         }

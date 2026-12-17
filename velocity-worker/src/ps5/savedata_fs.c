@@ -300,11 +300,12 @@ static int write_sidecars(const char *image_path, const char *out_dir, const uin
     (void)v_ps5_geometry_fill_sfo_meta(sfo, sfo_len, &geometry);
     {
         const char *base = strrchr(image_path, '/');
+        char recorded[128];
         base = base ? base + 1 : image_path;
-        if (base[0] && !strchr(base, '/') && strstr(base, "..") == NULL &&
-            strlen(base) < sizeof(geometry.encrypted_name)) {
-            snprintf(geometry.encrypted_name, sizeof(geometry.encrypted_name), "%s", base);
-            snprintf(geometry.original_image_name, sizeof(geometry.original_image_name), "%s", base);
+        v_ps5_output_image_name(base, recorded, sizeof(recorded));
+        if (recorded[0]) {
+            snprintf(geometry.encrypted_name, sizeof(geometry.encrypted_name), "%s", recorded);
+            snprintf(geometry.original_image_name, sizeof(geometry.original_image_name), "%s", recorded);
         }
     }
     if (!geometry.has_fs_ext) geometry.has_fs_ext = 1;

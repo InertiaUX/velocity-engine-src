@@ -54,6 +54,10 @@ typedef struct {
 int v_ps5_account_id_ok(const char *account_id);
 int v_ps5_key_is_zero(const uint8_t key[32]);
 int v_ps5_sidecar_name(const char *name);
+/* True when name can be a rebuilt image file in the job workspace. */
+int v_ps5_image_name_ok(const char *name);
+/* Copy a usable output image name. Reserved workspace names become sdimg_velocity. */
+void v_ps5_output_image_name(const char *wanted, char *out, size_t out_sz);
 
 int v_ps5_read_sealed_key(const char *image_path, uint8_t sealed[V_PS5_SEALED_KEY_BYTES]);
 int v_ps5_geometry_from_image(const char *image_path, v_ps5_geometry *out);

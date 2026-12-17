@@ -117,6 +117,25 @@ int v_ps5_sidecar_name(const char *name) {
            strcmp(name, "PS5PARAM_SIZE") == 0 || strcmp(name, "chives.json") == 0;
 }
 
+int v_ps5_image_name_ok(const char *name) {
+    if (!name || !name[0]) return 0;
+    if (strchr(name, '/') || strchr(name, '\\') || strstr(name, "..") != NULL) return 0;
+    if (v_ps5_sidecar_name(name)) return 0;
+    if (strcmp(name, "save") == 0 || strcmp(name, "inputs") == 0) return 0;
+    if (strcmp(name, "transform-report.json") == 0) return 0;
+    if (strlen(name) >= 128) return 0;
+    return 1;
+}
+
+void v_ps5_output_image_name(const char *wanted, char *out, size_t out_sz) {
+    if (!out || out_sz < 2) return;
+    if (v_ps5_image_name_ok(wanted)) {
+        snprintf(out, out_sz, "%s", wanted);
+        return;
+    }
+    snprintf(out, out_sz, "%s", "sdimg_velocity");
+}
+
 int v_ps5_param_region_starts_blank(const char *image_path) {
     uint8_t head[32];
     FILE *f;

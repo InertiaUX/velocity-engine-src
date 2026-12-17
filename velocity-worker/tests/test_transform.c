@@ -10,6 +10,7 @@
 #include "velocity/classify.h"
 #include "velocity/ps5_image.h"
 #include "velocity/savedata.h"
+#include "velocity/fsutil.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -475,6 +476,28 @@ static void test_ps5_roundtrip_host(void) {
         CHECK(strcmp(plan.account_id, "019c2adb75a6f988") == 0, "planned account ID is the requested one");
         CHECK(strcmp(plan.geometry.original_image_name, "sdimg_SAVEDATASARC0006") == 0,
               "planned output keeps the original sdimg name");
+        CHECK(v_ps5_image_name_ok("sdimg_SAVEDATASARC0006"), "sdimg names stay usable");
+        CHECK(!v_ps5_image_name_ok("save"), "workspace save folder is not an image name");
+        CHECK(!v_ps5_image_name_ok("inputs"), "workspace inputs folder is not an image name");
+        CHECK(!v_ps5_image_name_ok("PS5IMAGE"), "sidecar name is not an image name");
+        {
+            char out_name[128];
+            char dest[512];
+            char tree_dir[512];
+            int skipped = 0;
+            v_ps5_output_image_name("save", out_name, sizeof(out_name));
+            CHECK(strcmp(out_name, "sdimg_velocity") == 0,
+                  "API input id save becomes sdimg_velocity");
+            v_ps5_output_image_name("sdimg_SAVEDATASARC0006", out_name, sizeof(out_name));
+            CHECK(strcmp(out_name, "sdimg_SAVEDATASARC0006") == 0,
+                  "real sdimg names stay unchanged");
+            snprintf(tree_dir, sizeof(tree_dir), "%s/save-dir-copy", dir);
+            mkdir(tree_dir, 0700);
+            snprintf(dest, sizeof(dest), "%s/save", tree_dir);
+            mkdir(dest, 0700);
+            CHECK(v_copy_path(image_path, dest, &skipped) != 0,
+                  "copying PS5IMAGE onto a save directory fails");
+        }
         CHECK(plan.geometry.block_size_bytes == 65536, "geometry block size matches");
         CHECK(plan.geometry.block_count == 128, "geometry block count matches");
         CHECK(plan.geometry.fs_ext == 64, "geometry fs_ext matches");

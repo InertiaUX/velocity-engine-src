@@ -57,9 +57,16 @@ int v_cleanup_workspace(const char *path) {
 }
 
 static int copy_file(const char *src, const char *dst) {
-    FILE *in = fopen(src, "rb");
+    struct stat dst_st;
+    FILE *in;
+    FILE *out;
+    if (lstat(dst, &dst_st) == 0 && !S_ISREG(dst_st.st_mode)) {
+        errno = EISDIR;
+        return -1;
+    }
+    in = fopen(src, "rb");
     if (!in) return -1;
-    FILE *out = fopen(dst, "wb");
+    out = fopen(dst, "wb");
     if (!out) { fclose(in); return -1; }
     char buf[16384];
     size_t n;
